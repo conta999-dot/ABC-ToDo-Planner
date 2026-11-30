@@ -37,6 +37,11 @@ const stripUndefined = (task: Task): Record<string, unknown> => {
   if (task.calendarExported) payload.calendarExported = true;
   if (task.calendarExportedAt) payload.calendarExportedAt = task.calendarExportedAt;
   if (task.tagId) payload.tagId = task.tagId;
+  // カレンダー同期の情報（v0.8.0〜。任意項目。古いデータには無い）
+  if (task.calSyncId) payload.calSyncId = task.calSyncId;
+  if (task.calSyncedAt) payload.calSyncedAt = task.calSyncedAt;
+  if (task.calSyncHash) payload.calSyncHash = task.calSyncHash;
+  if (task.calUnlinked) payload.calUnlinked = true;
   return payload;
 };
 
@@ -64,6 +69,10 @@ const fromFirestore = (data: Record<string, unknown>, fallbackId: string): Task 
     calendarExported: data.calendarExported === true ? true : undefined,
     calendarExportedAt: typeof data.calendarExportedAt === 'string' ? data.calendarExportedAt : undefined,
     tagId: typeof data.tagId === 'string' && data.tagId ? data.tagId : undefined,
+    calSyncId: typeof data.calSyncId === 'string' && data.calSyncId ? data.calSyncId : undefined,
+    calSyncedAt: typeof data.calSyncedAt === 'string' && data.calSyncedAt ? data.calSyncedAt : undefined,
+    calSyncHash: typeof data.calSyncHash === 'string' && data.calSyncHash ? data.calSyncHash : undefined,
+    calUnlinked: data.calUnlinked === true ? true : undefined,
   };
 };
 

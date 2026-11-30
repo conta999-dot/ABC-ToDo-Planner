@@ -22,6 +22,7 @@ import {
   UserRound,
   LogOut,
   LogIn,
+  Mic,
 } from 'lucide-react';
 
 import { User } from 'firebase/auth';
@@ -46,6 +47,11 @@ import {
 import { getLocalDateString, addDays, newTaskId, parseLocalDate } from './lib/dates';
 import { titleAfterPriorityPrefix } from './lib/priorityPrefix';
 import { TAG_COLORS } from './lib/tagColors';
+import { useCalendarSync } from './lib/useCalendarSync';
+import { addTombstone, loadEventMap } from './lib/calSync';
+import { checkVoiceAvailable, listenOnce } from './lib/speech';
+import { parseVoiceInput, voiceToQuickText } from './lib/voiceParse';
+import { CalendarSyncDialogs, CalendarSyncHeaderButton, CalendarSyncSettings } from './components/CalendarSync';
 import { carryOverOverdueTasks } from './lib/carryOver';
 import {
   loadLocalTagSettings,
@@ -401,6 +407,13 @@ export default function App() {
   const [quickTitle, setQuickTitle] = useState('');
   const [quickLetter, setQuickLetter] = useState<PriorityLetter>('');
   const [quickNumber, setQuickNumber] = useState<number | null>(null);
+  // 音声入力（v0.8.1〜）: 話した時刻は通知時刻になる。マイクは認識画面を開ける Android 端末だけに出す
+  const [quickTime, setQuickTime] = useState<string>('');
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  useEffect(() => {
+    void checkVoiceAvailable().then(setVoiceAvailable);
+  }, []);
 
   // Filters
   const [selectedQuadrant, setSelectedQuadrant] = useState<TaskQuadrant | null>(null);
@@ -859,6 +872,15 @@ export default function App() {
     }
   };
 
+  // v0.8.0: Googleカレンダー同期（Android・端末のカレンダーだけで完結）
+  const calSync = useCalendarSync({
+    getTasks: () => getLocalTasks(),
+    applyTasks: (mutate) => updateTasksState(mutate(getLocalTasks())),
+    getTagSettings: () => tagSettings,
+    isReady: () => carryOverReadyRef.current,
+    showToast: (m) => showToast(m),
+  });
+
   const persistTagSettings = (next: TagSettings) => {
     const normalizedDefault = next.tags.some((t) => t.id === next.defaultTagId) ? next.defaultTagId : BLANK_TAG_ID;
     const saved = { ...next, defaultTagId: normalizedDefault };
@@ -1314,7 +1336,7 @@ export default function App() {
       quadrant: calculatedQ,
       dueDate: parsedDate || selectedDate,
       // 新規タスク: 設定の通知時刻を初期値にして通知ON（v0.6.5〜）
-      reminderTime: getDailyNotifyTime(),
+      reminderTime: quickTime || getDailyNotifyTime(),
       reminderEnabled: true,
       reminderNotified: false,
       completed: false,
@@ -1329,7 +1351,31 @@ export default function App() {
     setQuickTitle('');
     setQuickLetter('');
     setQuickNumber(null);
+    setQuickTime('');
     setQuickTagId(tagSettings.defaultTagId || BLANK_TAG_ID);
+  };
+
+  /** マイク: 話した内容をクイック入力欄に入れる（登録はしない。確認して Enter で登録） */
+  const handleVoiceInput = async () => {
+    if (voiceBusy) return;
+    setVoiceBusy(true);
+    try {
+      const r = await listenOnce();
+      if (!r.ok) {
+        if (r.message) showToast(r.message);
+        return;
+      }
+      const v = parseVoiceInput(r.text);
+      setQuickLetter('');
+      setQuickNumber(null);
+      setQuickTitle(voiceToQuickText(v));
+      if (v.dueDate) setSelectedDate(v.dueDate);
+      setQuickTime(v.time || '');
+      showToast('内容を確認して、Enter で登録してください');
+      setTimeout(() => document.getElementById('quick-title')?.focus(), 50);
+    } finally {
+      setVoiceBusy(false);
+    }
   };
 
   // 詳細入力画面からの保存アクション
@@ -1641,6 +1687,7 @@ export default function App() {
                 detail: syncErrorDetail,
               })}
             />
+            <CalendarSyncHeaderButton api={calSync} />
             <button
               onClick={() => {
                 if (currentView === 'settings') {
@@ -1708,6 +1755,8 @@ export default function App() {
       )}
 
 
+
+      <CalendarSyncDialogs api={calSync} />
 
       {/* Dynamic View Panels */}
       <main 
@@ -2298,7 +2347,10 @@ export default function App() {
               </div>
             </div>
 
+            <CalendarSyncSettings api={calSync} />
+
             {/* カレンダーへエクスポート（Android のみ・端末内カレンダーへ書き込み） */}
+            {!calSync.settings.enabled && (
             <div className="mb-6" id="settings-export">
               <h3 className="text-xs font-bold text-zinc-400 dark:text-zinc-500 mb-2.5 uppercase tracking-wider">
                 エクスポート（カレンダー）
@@ -2598,6 +2650,7 @@ export default function App() {
               </div>
               )}
             </div>
+            )}
 
             {/* Theme setting */}
             <div className="mb-6">
@@ -2902,6 +2955,15 @@ export default function App() {
             <TaskForm
               tagSettings={tagSettings}
               nextNumberOnDate={getNextNumberOnDate}
+              calSync={{
+                enabled: calSync.settings.enabled,
+                deviceEventId: editingTaskId ? loadEventMap()[editingTaskId] : undefined,
+                onRelink: () => {
+                  if (!editingTaskId) return;
+                  updateTasksState(getLocalTasks().map((t) => (t.id === editingTaskId ? { ...t, calUnlinked: undefined, calSyncHash: undefined } : t)));
+                  showToast('次の同期で、カレンダーに予定を作り直します');
+                },
+              }}
               task={tasks.find((t) => t.id === editingTaskId) || null}
               defaultDate={selectedDate}
               onSave={handleSaveTaskDetails}
@@ -2910,6 +2972,8 @@ export default function App() {
                 setEditingTaskId(null);
               }}
               onDelete={(id) => {
+                const gone = tasks.find((t) => t.id === id);
+                if (gone && calSync.settings.enabled) addTombstone(gone);
                 updateTasksState(tasks.filter((t) => t.id !== id));
                 setCurrentView(prevView);
                 setEditingTaskId(null);
@@ -3010,6 +3074,7 @@ export default function App() {
                   <label className="hidden sm:block text-[0.8125rem] font-bold text-zinc-400 dark:text-zinc-500 mb-1" htmlFor="quick-title">
                     タスク内容
                   </label>
+                  <div className="relative">
                   <input
                     id="quick-title"
                     type="text"
@@ -3027,8 +3092,22 @@ export default function App() {
                     placeholder="予定を自動判定で登録..."
                     enterKeyHint="done"
                     autoComplete="off"
-                    className="w-full h-10 px-2.5 sm:px-3.5 text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-200 text-zinc-800 dark:text-zinc-100 font-semibold"
+                    className={`w-full h-10 pl-2.5 sm:pl-3.5 ${voiceAvailable ? 'pr-10' : 'pr-2.5 sm:pr-3.5'} text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-200 text-zinc-800 dark:text-zinc-100 font-semibold`}
                   />
+                  {voiceAvailable && (
+                    <button
+                      type="button"
+                      id="btn-quick-mic"
+                      onClick={() => void handleVoiceInput()}
+                      disabled={voiceBusy}
+                      title="音声で入力"
+                      aria-label="音声で入力"
+                      className={`absolute right-1 top-1 w-8 h-8 rounded-lg flex items-center justify-center ${voiceBusy ? 'bg-red-500 text-white animate-pulse' : 'text-zinc-500 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+                  )}
+                  </div>
                 </div>
 
                 {/* 4. タグ（v0.7.1） */}
@@ -3072,6 +3151,18 @@ export default function App() {
                 </button>
 
               </form>
+
+              {quickTime && (
+                <div className="mt-1.5 flex items-center gap-1.5 text-[0.75rem] sm:text-[0.8125rem] font-bold text-zinc-500 dark:text-zinc-400" id="quick-time-chip">
+                  <span className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300">
+                    通知時刻 {quickTime}
+                    <button type="button" id="btn-quick-time-clear" aria-label="通知時刻の指定を取り消す" onClick={() => setQuickTime('')} className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-emerald-900/50">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                  <span className="hidden sm:inline text-zinc-400 dark:text-zinc-500">（音声で指定。取り消すと通常の通知時刻）</span>
+                </div>
+              )}
 
               {/* 重要度・緊急度の判定結果（入力中のみ表示） */}
               {(() => {

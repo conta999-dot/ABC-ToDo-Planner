@@ -33,6 +33,15 @@ export interface Task {
   calendarExportedAt?: string;   // エクスポートした日時（ISO文字列）
   /** タグID（未設定・空欄タグはなし／空欄と同じ） */
   tagId?: string;
+  /** カレンダー同期（v0.8.0〜。すべて任意。古いデータには無い） */
+  /** 予定の説明欄の末尾「ID: xxxxxxxx」と対応する同期ID（タスクIDから決まる8文字） */
+  calSyncId?: string;
+  /** 最後にカレンダーと同期した日時（ISO） */
+  calSyncedAt?: string;
+  /** 最後に同期した時点の予定の内容の指紋（カレンダー側／アプリ側のどちらが変わったかの判定用） */
+  calSyncHash?: string;
+  /** カレンダー側で予定が削除されたため連携を外した（タスクは消さない） */
+  calUnlinked?: boolean;
 }
 
 /** タスクのタグ（v0.7.1〜）。空欄は削除できない固定項目 */

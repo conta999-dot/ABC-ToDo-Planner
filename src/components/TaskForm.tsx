@@ -14,9 +14,11 @@ interface TaskFormProps {
   tagSettings: TagSettings;
   /** 新規タスクの初期緊急度: その日の指定した重要度の緊急度の最大＋1（無ければ1） */
   nextNumberOnDate?: (letter: PriorityLetter, date: string) => number;
+  /** カレンダー同期の情報表示（読み取り専用。再連携ボタンだけ操作できる） */
+  calSync?: { enabled: boolean; deviceEventId?: string; onRelink: () => void };
 }
 
-export default function TaskForm({ task, defaultDate, onSave, onCancel, onDelete, tagSettings, nextNumberOnDate }: TaskFormProps) {
+export default function TaskForm({ task, defaultDate, onSave, onCancel, onDelete, tagSettings, nextNumberOnDate, calSync }: TaskFormProps) {
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [priorityLetter, setPriorityLetter] = useState<PriorityLetter>('');
@@ -369,6 +371,33 @@ export default function TaskForm({ task, defaultDate, onSave, onCancel, onDelete
             className="w-full px-3.5 py-2 text-sm bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-zinc-950 dark:focus:ring-zinc-300 text-zinc-900 dark:text-zinc-50 resize-none"
           />
         </div>
+
+        {/* カレンダー同期情報（読み取り専用）v0.8.0 */}
+        {task && (task.calSyncId || calSync?.enabled) && (
+          <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4" id="calsync-info">
+            <div className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-2">カレンダー同期情報（読み取り専用）</div>
+            <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+              <dt className="text-zinc-400">状態</dt>
+              <dd id="calsync-info-state">
+                {task.calUnlinked ? '連携解除（カレンダーで予定が削除されたため）' : task.calSyncHash ? '連携中' : '未同期（次の同期で予定を作ります）'}
+              </dd>
+              <dt className="text-zinc-400">同期ID</dt>
+              <dd className="font-mono break-all" id="calsync-info-id">{task.calSyncId || '（まだありません）'}</dd>
+              <dt className="text-zinc-400">最終同期</dt>
+              <dd id="calsync-info-at">{task.calSyncedAt ? new Date(task.calSyncedAt).toLocaleString('ja-JP') : '—'}</dd>
+              <dt className="text-zinc-400">この端末の予定ID</dt>
+              <dd className="font-mono break-all" id="calsync-info-event">{calSync?.deviceEventId || '—'}</dd>
+            </dl>
+            <p className="mt-1.5 text-[0.6875rem] text-zinc-400 dark:text-zinc-500 font-semibold">
+              予定の説明欄の末尾の「ID: {task.calSyncId || '…'}」で、カレンダーの予定とこのタスクを対応づけています。
+            </p>
+            {task.calUnlinked && calSync && (
+              <button type="button" onClick={calSync.onRelink} className="mt-2 px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-200" id="btn-calsync-relink">
+                再び同期する
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Actions（画面下に固定して保存ボタンを常に表示） */}
         <div className="sticky -bottom-4 sm:bottom-0 z-10 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-sm flex justify-end items-center gap-2 border-t border-zinc-200 dark:border-zinc-800 rounded-b-2xl" id="task-form-actions">

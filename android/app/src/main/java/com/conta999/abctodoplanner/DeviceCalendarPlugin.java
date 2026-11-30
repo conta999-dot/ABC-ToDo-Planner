@@ -539,4 +539,184 @@ public class DeviceCalendarPlugin extends Plugin {
             }
         });
     }
+
+    // ------------------------------------------------------------------
+    // v0.8.0 カレンダー同期（端末内の CalendarContract だけ。ネットワーク通信なし）
+    // ------------------------------------------------------------------
+
+    private static final Pattern SYNC_ID_LINE = Pattern.compile("(?m)^ID:\\s*[0-9a-z]{8}\\s*$");
+
+    private static String two(int n) {
+        return n < 10 ? "0" + n : String.valueOf(n);
+    }
+
+    /** 予定の開始・終了（ミリ秒）を決める。終日は UTC の 0:00〜翌日 0:00、時間指定は端末のタイムゾーン */
+    private static long[] eventRange(boolean allDay, String date, String time, int durationMin) {
+        if (allDay) {
+            long s = utcMidnight(date);
+            return new long[] { s, s + DAY_MS };
+        }
+        String[] d = date.split("-");
+        String[] t = time.split(":");
+        Calendar cal = Calendar.getInstance(TimeZone.getDefault());
+        cal.clear();
+        cal.set(Integer.parseInt(d[0]), Integer.parseInt(d[1]) - 1, Integer.parseInt(d[2]), Integer.parseInt(t[0]), Integer.parseInt(t[1]), 0);
+        long s = cal.getTimeInMillis();
+        int dur = durationMin > 0 ? durationMin : 30;
+        return new long[] { s, s + dur * 60L * 1000L };
+    }
+
+    /**
+     * 同期用: 選んだカレンダーの中の、説明欄の末尾に「ID: xxxxxxxx」がある予定（と、指定した予定ID）を読む。読むだけ。
+     * options: { calendarId, knownEventIds?: string[] }
+     * 戻り値 events[]: { eventId, title, description, allDay, date, time, durationMin, dirty }
+     */
+    @PluginMethod
+    public void scanSyncEvents(PluginCall call) {
+        if (!hasCalendarPermission()) {
+            call.reject("Calendar permission not granted", CODE_PERMISSION);
+            return;
+        }
+        final String calendarIdStr = call.getString("calendarId");
+        final JSArray known = call.getArray("knownEventIds", new JSArray());
+        if (calendarIdStr == null || calendarIdStr.isEmpty()) {
+            call.reject("calendarId is required", CODE_FAILED);
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                ContentResolver cr = getContext().getContentResolver();
+                long calendarId = Long.parseLong(calendarIdStr);
+                java.util.HashSet<Long> knownIds = new java.util.HashSet<>();
+                for (int i = 0; i < known.length(); i++) {
+                    try { knownIds.add(Long.parseLong(known.getString(i))); } catch (Exception ignored) { }
+                }
+                String selection = CalendarContract.Events.CALENDAR_ID + " = ? AND " + CalendarContract.Events.DELETED + " = 0";
+                String[] projection = new String[] {
+                    CalendarContract.Events._ID,
+                    CalendarContract.Events.TITLE,
+                    CalendarContract.Events.DESCRIPTION,
+                    CalendarContract.Events.DTSTART,
+                    CalendarContract.Events.DTEND,
+                    CalendarContract.Events.ALL_DAY,
+                    CalendarContract.Events.DIRTY,
+                    CalendarContract.Events.RRULE,
+                };
+                JSArray list = new JSArray();
+                try (Cursor c = cr.query(CalendarContract.Events.CONTENT_URI, projection, selection,
+                    new String[] { String.valueOf(calendarId) }, null)) {
+                    while (c != null && c.moveToNext()) {
+                        long id = c.getLong(0);
+                        String desc = nz(c.getString(2));
+                        boolean hasMarker = SYNC_ID_LINE.matcher(desc.replace("\r\n", "\n")).find()
+                            || desc.matches("(?s).*ID:\\s*[0-9a-z]{8}\\s*(<[^>]*>\\s*)*$");
+                        if (!hasMarker && !knownIds.contains(id)) continue;
+                        if (c.getString(7) != null && !c.getString(7).isEmpty()) continue; // 繰り返し予定は対象外
+                        boolean allDay = c.getInt(5) == 1;
+                        long start = c.getLong(3);
+                        long end = c.isNull(4) ? start : c.getLong(4);
+                        Calendar cal = Calendar.getInstance(allDay ? TimeZone.getTimeZone("UTC") : TimeZone.getDefault());
+                        cal.setTimeInMillis(start);
+                        JSObject o = new JSObject();
+                        o.put("eventId", String.valueOf(id));
+                        o.put("title", nz(c.getString(1)));
+                        o.put("description", desc);
+                        o.put("allDay", allDay);
+                        o.put("date", cal.get(Calendar.YEAR) + "-" + two(cal.get(Calendar.MONTH) + 1) + "-" + two(cal.get(Calendar.DAY_OF_MONTH)));
+                        o.put("time", allDay ? "" : two(cal.get(Calendar.HOUR_OF_DAY)) + ":" + two(cal.get(Calendar.MINUTE)));
+                        o.put("durationMin", allDay ? 0 : (int) Math.max(0, (end - start) / 60000L));
+                        o.put("dirty", c.getInt(6) == 1);
+                        list.put(o);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("events", list);
+                call.resolve(ret);
+            } catch (SecurityException e) {
+                call.reject("Calendar permission not granted", CODE_PERMISSION, e);
+            } catch (Exception e) {
+                call.reject("予定の読み込みに失敗しました: " + e.getMessage(), CODE_FAILED, e);
+            }
+        });
+    }
+
+    /**
+     * 同期用: 予定を作成または更新する（eventId があれば更新。行が無ければ作成）。
+     * options: { calendarId, events: [{ key, eventId?, title, description, allDay, date, time, durationMin }] }
+     * 戻り値 results[]: { key, status: created|updated|failed, eventId?, error? }
+     */
+    @PluginMethod
+    public void upsertSyncEvents(PluginCall call) {
+        if (!hasCalendarPermission()) {
+            call.reject("Calendar permission not granted", CODE_PERMISSION);
+            return;
+        }
+        final String calendarIdStr = call.getString("calendarId");
+        final JSArray events = call.getArray("events", new JSArray());
+        if (calendarIdStr == null || calendarIdStr.isEmpty()) {
+            call.reject("calendarId is required", CODE_FAILED);
+            return;
+        }
+        executor.execute(() -> {
+            ContentResolver cr = getContext().getContentResolver();
+            long calendarId;
+            try {
+                calendarId = Long.parseLong(calendarIdStr);
+            } catch (NumberFormatException e) {
+                call.reject("invalid calendarId", CODE_FAILED);
+                return;
+            }
+            JSArray results = new JSArray();
+            for (int i = 0; i < events.length(); i++) {
+                JSObject r = new JSObject();
+                String key = "";
+                try {
+                    JSONObject ev = events.getJSONObject(i);
+                    key = ev.getString("key");
+                    r.put("key", key);
+                    boolean allDay = ev.optBoolean("allDay", true);
+                    long[] range = eventRange(allDay, ev.getString("date"), ev.optString("time", ""), ev.optInt("durationMin", 30));
+                    ContentValues v = new ContentValues();
+                    v.put(CalendarContract.Events.TITLE, ev.optString("title", ""));
+                    v.put(CalendarContract.Events.DESCRIPTION, ev.optString("description", ""));
+                    v.put(CalendarContract.Events.DTSTART, range[0]);
+                    v.put(CalendarContract.Events.DTEND, range[1]);
+                    v.put(CalendarContract.Events.ALL_DAY, allDay ? 1 : 0);
+                    v.put(CalendarContract.Events.EVENT_TIMEZONE, allDay ? "UTC" : TimeZone.getDefault().getID());
+                    v.put(CalendarContract.Events.AVAILABILITY, CalendarContract.Events.AVAILABILITY_FREE);
+                    String existing = ev.optString("eventId", "");
+                    boolean updated = false;
+                    long eventId = -1;
+                    if (!existing.isEmpty()) {
+                        eventId = Long.parseLong(existing);
+                        v.putNull(CalendarContract.Events.DURATION);
+                        int n = cr.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), v, null, null);
+                        updated = n > 0;
+                        v.remove(CalendarContract.Events.DURATION);
+                    }
+                    if (!updated) {
+                        v.put(CalendarContract.Events.CALENDAR_ID, calendarId);
+                        Uri inserted = cr.insert(CalendarContract.Events.CONTENT_URI, v);
+                        if (inserted == null) throw new IllegalStateException("insert returned null");
+                        eventId = ContentUris.parseId(inserted);
+                    }
+                    if (readBack(cr, eventId) == null) throw new IllegalStateException("row not found (id=" + eventId + ")");
+                    r.put("status", updated ? "updated" : "created");
+                    r.put("eventId", String.valueOf(eventId));
+                } catch (SecurityException e) {
+                    call.reject("Calendar permission not granted", CODE_PERMISSION, e);
+                    return;
+                } catch (Exception e) {
+                    r.put("key", key);
+                    r.put("status", "failed");
+                    r.put("error", e.getClass().getSimpleName() + " " + e.getMessage());
+                }
+                results.put(r);
+            }
+            requestCalendarSync(cr, calendarId);
+            JSObject ret = new JSObject();
+            ret.put("results", results);
+            call.resolve(ret);
+        });
+    }
 }

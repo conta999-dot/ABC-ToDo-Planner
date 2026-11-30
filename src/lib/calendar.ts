@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { PermissionState } from '@capacitor/core';
 import { Task } from '../types';
 import { errorDetail } from './nativeGoogleAuth';
+import type { DeviceEvent } from './calSync';
 
 /**
  * 完了タスクを Android 端末内のカレンダー（CalendarContract）へ終日予定として書き込む。
@@ -114,6 +115,11 @@ interface DeviceCalendarPlugin {
   cleanLegacyMarkers(options: { calendarId: string }): Promise<{ adopted: { taskId: string; eventId: string }[] }>;
   refreshCalendars(): Promise<{ accounts: { accountName: string; accountType: string }[] }>;
   enableCalendarSync(options: { calendarId: string }): Promise<{ updated: number }>;
+  scanSyncEvents(options: { calendarId: string; knownEventIds?: string[] }): Promise<{ events: (DeviceEvent & { dirty?: boolean })[] }>;
+  upsertSyncEvents(options: {
+    calendarId: string;
+    events: { key: string; eventId?: string; title: string; description: string; allDay: boolean; date: string; time: string; durationMin: number }[];
+  }): Promise<{ results: { key: string; status: 'created' | 'updated' | 'failed'; eventId?: string; error?: string }[] }>;
 }
 
 const DeviceCalendar = registerPlugin<DeviceCalendarPlugin>('DeviceCalendar');
@@ -416,5 +422,29 @@ export const deleteAppEvents = async (eventIds: string[]): Promise<{ deleted: nu
     return await DeviceCalendar.deleteEvents({ eventIds });
   } catch (error) {
     throw toCalendarError(error, '予定の削除');
+  }
+};
+
+/* ---------- v0.8.0 カレンダー同期（端末内） ---------- */
+
+export const scanSyncEvents = async (calendarId: string, knownEventIds: string[]): Promise<DeviceEvent[]> => {
+  try {
+    const { events } = await DeviceCalendar.scanSyncEvents({ calendarId, knownEventIds });
+    return events;
+  } catch (error) {
+    throw toCalendarError(error, '予定の読み込み');
+  }
+};
+
+export const upsertSyncEvents = async (
+  calendarId: string,
+  events: { key: string; eventId?: string; title: string; description: string; allDay: boolean; date: string; time: string; durationMin: number }[],
+): Promise<{ key: string; status: 'created' | 'updated' | 'failed'; eventId?: string; error?: string }[]> => {
+  if (events.length === 0) return [];
+  try {
+    const { results } = await DeviceCalendar.upsertSyncEvents({ calendarId, events });
+    return results;
+  } catch (error) {
+    throw toCalendarError(error, '予定の書き込み');
   }
 };
