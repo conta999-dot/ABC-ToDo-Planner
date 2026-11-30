@@ -2,7 +2,7 @@
  * Google カレンダー同期（Android・端末内の CalendarContract だけで完結。API／OAuth／サーバーは使わない）の計画ロジック。
  * ここは「何を書くか／何を取り込むか」を決める純粋関数だけで、端末への読み書きは calSyncRunner.ts が行う。
  */
-import { PriorityLetter, Task, TaskStatus, getTaskQuadrant, BLANK_TAG_ID } from '../types';
+import { PriorityLetter, Task, TaskStatus, getTaskQuadrant, getStatusSymbol, BLANK_TAG_ID } from '../types';
 
 export const CAL_SYNC_ENABLED_KEY = 'abc_calsync_enabled';
 export const CAL_SYNC_CALENDAR_KEY = 'abc_calsync_calendar_id';
@@ -106,13 +106,7 @@ export const addTombstone = (t: Pick<Task, 'id' | 'calSyncId'>) => saveTombstone
 
 /* ---------- 題名 ---------- */
 
-const STATUS_LABEL: Partial<Record<TaskStatus, string>> = {
-  pending: '未',
-  completed: '済',
-  in_progress: '進行中',
-  postponed: '先送り',
-  delegated: '委任',
-};
+/** 旧形式（v0.8.0）の見出し【済】など。読み取り専用（移行期間用） */
 const LABEL_STATUS: Record<string, TaskStatus> = {
   未: 'pending', 未達成: 'pending', 未完了: 'pending',
   済: 'completed', 完了: 'completed', 達成: 'completed',
@@ -120,19 +114,28 @@ const LABEL_STATUS: Record<string, TaskStatus> = {
   先送り: 'postponed', 延期: 'postponed',
   委任: 'delegated',
 };
-export const statusLabel = (s: TaskStatus): string => STATUS_LABEL[s] || '未';
+/** 達成状況の記号は、アプリ内の表示（getStatusSymbol）とまったく同じもの。未達成は空欄 */
+export const statusSymbol = (s: TaskStatus): string => (s === 'deleted' ? '' : getStatusSymbol(s));
+/** 題名の先頭で読み取る記号（アプリの記号＋似た字形） */
+const SYMBOL_STATUS: Record<string, TaskStatus> = {
+  '✓': 'completed', '✔': 'completed', '☑': 'completed',
+  '→': 'postponed', '⇢': 'postponed', '➡': 'postponed', '⇒': 'postponed',
+  '○': 'delegated', '◯': 'delegated', '〇': 'delegated',
+  '・': 'in_progress', '･': 'in_progress', '•': 'in_progress',
+};
 
 const priorityText = (t: Pick<Task, 'priorityLetter' | 'priorityNumber'>): string =>
   `${t.priorityLetter || ''}${t.priorityNumber ?? ''}`;
 
-/** 予定の題名: 【達成状況】重要度＋緊急度 タスク内容 例: 【未】A1 企画書を提出 */
+/** 予定の題名: 達成状況の記号＋半角スペース＋重要度緊急度＋半角スペース＋タスク内容 例: ○ A1 企画書を提出（未達成は記号なし: A1 企画書を提出） */
 export const buildSyncTitle = (t: Pick<Task, 'status' | 'priorityLetter' | 'priorityNumber' | 'title'>): string => {
   const p = priorityText(t);
-  return `【${statusLabel(t.status)}】${p ? `${p} ` : ''}${(t.title || '').trim()}`;
+  const sym = statusSymbol(t.status);
+  return `${sym ? `${sym} ` : ''}${p ? `${p} ` : ''}${(t.title || '').trim()}`;
 };
 
 export interface ParsedSyncTitle {
-  /** 【】の見出しがあったか（なければ状況・重要度・緊急度は読み取らない） */
+  /** 達成状況の記号・重要度の見出しがあったか（なければ状況・重要度・緊急度は読み取らない） */
   structured: boolean;
   status?: TaskStatus;
   letter: PriorityLetter;
@@ -142,28 +145,32 @@ export interface ParsedSyncTitle {
 
 const toHalf = (s: string) => s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
 
-export const parseSyncTitle = (title: string): ParsedSyncTitle => {
-  const raw = (title || '').trim();
-  const m = raw.match(/^【([^】]*)】[\s　]*([\s\S]*)$/);
-  if (!m) return { structured: false, letter: '', number: null, name: raw };
-  const status = LABEL_STATUS[m[1].trim()];
-  let rest = m[2].trim();
-  let letter: PriorityLetter = '';
-  let number: number | null = null;
+const parsePriorityHead = (rest: string): { letter: PriorityLetter; number: number | null; rest: string; found: boolean } => {
   const half = toHalf(rest);
   let mm = half.match(/^([A-Ca-c])([0-9]{1,3})(?:[\s　]+|$)/);
-  if (mm) {
-    letter = mm[1].toUpperCase() as PriorityLetter;
-    number = parseInt(mm[2], 10);
-    rest = rest.slice(mm[0].length);
-  } else if ((mm = half.match(/^([A-Ca-c])[\s　]+(?=\S)/))) {
-    letter = mm[1].toUpperCase() as PriorityLetter;
-    rest = rest.slice(mm[0].length);
-  } else if ((mm = half.match(/^([0-9]{1,3})[\s　]+(?=\S)/))) {
-    number = parseInt(mm[1], 10);
-    rest = rest.slice(mm[0].length);
+  if (mm) return { letter: mm[1].toUpperCase() as PriorityLetter, number: parseInt(mm[2], 10), rest: rest.slice(mm[0].length), found: true };
+  if ((mm = half.match(/^([A-Ca-c])[\s　]+(?=\S)/))) return { letter: mm[1].toUpperCase() as PriorityLetter, number: null, rest: rest.slice(mm[0].length), found: true };
+  if ((mm = half.match(/^([0-9]{1,3})[\s　]+(?=\S)/))) return { letter: '', number: parseInt(mm[1], 10), rest: rest.slice(mm[0].length), found: true };
+  return { letter: '', number: null, rest, found: false };
+};
+
+export const parseSyncTitle = (title: string): ParsedSyncTitle => {
+  const raw = (title || '').trim();
+  // 旧形式: 【済】A1 内容
+  const m = raw.match(/^【([^】]*)】[\s　]*([\s\S]*)$/);
+  if (m) {
+    const pr = parsePriorityHead(m[2].trim());
+    return { structured: true, status: LABEL_STATUS[m[1].trim()], letter: pr.letter, number: pr.number, name: pr.rest.trim() };
   }
-  return { structured: true, status, letter, number, name: rest.trim() };
+  // 新形式: ○ A1 内容 / ✓ 内容 / A1 内容（記号なし＝未達成）
+  const sm = raw.match(/^(.)[\s　]+([\s\S]*)$/u);
+  if (sm && SYMBOL_STATUS[sm[1]] && sm[2].trim()) {
+    const pr = parsePriorityHead(sm[2].trim());
+    return { structured: true, status: SYMBOL_STATUS[sm[1]], letter: pr.letter, number: pr.number, name: pr.rest.trim() };
+  }
+  const pr = parsePriorityHead(raw);
+  if (pr.found && pr.rest.trim()) return { structured: true, status: 'pending', letter: pr.letter, number: pr.number, name: pr.rest.trim() };
+  return { structured: false, letter: '', number: null, name: raw };
 };
 
 /* ---------- 説明欄 ---------- */
