@@ -4,4 +4,18 @@
     <string name="title_activity_main">ABC ToDo Planner</string>
     <string name="package_name">com.conta999.abctodoplanner</string>
     <string name="custom_url_scheme">com.conta999.abctodoplanner</string>
+    <string name="widget_name_daily">ABC デイリー</string>
+    <string name="widget_name_matrix">ABC 4つの領域（まとめ）</string>
+    <string name="widget_name_q1">ABC 第Ⅰ領域（必須）</string>
+    <string name="widget_name_q2">ABC 第Ⅱ領域（自己）</string>
+    <string name="widget_name_q3">ABC 第Ⅲ領域（錯覚）</string>
+    <string name="widget_name_q4">ABC 第Ⅳ領域（無駄）</string>
+    <string name="widget_name_list">ABC 一覧</string>
+    <string name="widget_desc_daily">日ごとのタスク。‹ › で日付を移動。記号で完了、重要度で変更、題名でアプリの詳細へ</string>
+    <string name="widget_desc_matrix">4つの領域を 2×2 でまとめて表示</string>
+    <string name="widget_desc_q1">第Ⅰ領域（重要かつ緊急）のタスク</string>
+    <string name="widget_desc_q2">第Ⅱ領域（重要だが緊急ではない）のタスク</string>
+    <string name="widget_desc_q3">第Ⅲ領域（重要ではないが緊急）のタスク</string>
+    <string name="widget_desc_q4">第Ⅳ領域（重要でも緊急でもない）のタスク</string>
+    <string name="widget_desc_list">タスクの一覧（日付の新しい順）</string>
 </resources>

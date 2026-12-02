@@ -52,6 +52,8 @@ import { addTombstone, loadEventMap } from './lib/calSync';
 import { checkVoiceAvailable, listenOnce } from './lib/speech';
 import { parseVoiceInput, voiceToQuickText } from './lib/voiceParse';
 import { CalendarSyncDialogs, CalendarSyncHeaderButton, CalendarSyncSettings } from './components/CalendarSync';
+import { WidgetSettings } from './components/WidgetSettings';
+import { ackWidgetEdits, applyWidgetEdits, consumeWidgetLaunchTask, getPendingWidgetEdits, isWidgetPlatform, saveWidgetSnapshot } from './lib/widgetBridge';
 import { carryOverOverdueTasks } from './lib/carryOver';
 import {
   loadLocalTagSettings,
@@ -919,6 +921,55 @@ export default function App() {
     if (lastCarryDateRef.current === today) return;
     runCarryOverRef.current();
   };
+
+  // v0.9.0: ホーム画面ウィジェット（Android のみ・端末内で完結）
+  // 1) タスクが変わるたびにウィジェット用の一覧を書き出す（読み込み前の空の一覧は書かない）
+  useEffect(() => {
+    if (!isWidgetPlatform() || !carryOverReadyRef.current) return;
+    const timer = setTimeout(() => void saveWidgetSnapshot(tasks), 500);
+    return () => clearTimeout(timer);
+  }, [tasks]);
+  // 2) ウィジェットでの変更を本体へ反映し、ウィジェットの題名から開かれたタスクの詳細を表示する
+  const processWidgetInbox = async () => {
+    if (!isWidgetPlatform() || !carryOverReadyRef.current) return;
+    const { edits, upTo } = await getPendingWidgetEdits();
+    if (edits.length > 0) {
+      const uid = currentUserId();
+      const r = applyWidgetEdits(getLocalTasks(), edits, new Date().toISOString(), getLocalDateString(), (t, ns, list) =>
+        checkAndCreateNextDayCopy(t, ns, list, t.id, uid));
+      if (r.appliedCount > 0) {
+        updateTasksState(r.tasks);
+        showToast(`ウィジェットでの変更 ${r.appliedCount}件を反映しました`);
+      }
+      await ackWidgetEdits(upTo);
+    }
+    const openId = await consumeWidgetLaunchTask();
+    if (openId && getLocalTasks().some((t) => t.id === openId)) handleSelectTaskForDetail(openId);
+  };
+  const processWidgetInboxRef = useRef(processWidgetInbox);
+  processWidgetInboxRef.current = processWidgetInbox;
+  useEffect(() => {
+    if (!isWidgetPlatform()) return;
+    let handle: { remove: () => void } | undefined;
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void processWidgetInboxRef.current();
+    }).then((l) => {
+      handle = l;
+    });
+    // 起動直後は、読み込みが終わるのを待ってから（最長 10 秒）
+    let tries = 0;
+    const iv = setInterval(() => {
+      tries++;
+      if (carryOverReadyRef.current) {
+        clearInterval(iv);
+        void processWidgetInboxRef.current().then(() => saveWidgetSnapshot(getLocalTasks()));
+      } else if (tries > 40) clearInterval(iv);
+    }, 250);
+    return () => {
+      handle?.remove();
+      clearInterval(iv);
+    };
+  }, []);
 
   // --- Trigger Confetti ---
   const triggerConfetti = () => {
@@ -2348,6 +2399,8 @@ export default function App() {
             </div>
 
             <CalendarSyncSettings api={calSync} />
+
+            <WidgetSettings />
 
             {/* カレンダーへエクスポート（Android のみ・端末内カレンダーへ書き込み） */}
             {!calSync.settings.enabled && (

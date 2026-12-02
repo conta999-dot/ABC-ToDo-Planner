@@ -1,0 +1,104 @@
+package com.conta999.abctodoplanner;
+
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.os.Build;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.util.List;
+
+/**
+ * ホーム画面ウィジェットとアプリ本体の橋渡し（v0.9.0〜）。すべて端末内で完結（サーバー・API・追加権限なし）。
+ *  saveSnapshot: アプリのタスク一覧をウィジェット用に書き出す
+ *  getPendingEdits / ackEdits: ウィジェットで行った変更（達成状況・重要度・緊急度）を受け取り、反映したら消す
+ *  consumeLaunchTask: ウィジェットの題名をタップして開いたとき、開くタスクの ID
+ *  pin: ウィジェットを追加する（ホーム画面に追加の確認が出る。非対応のホームアプリでは手動で追加）
+ */
+@CapacitorPlugin(name = "WidgetBridge")
+public class WidgetBridgePlugin extends Plugin {
+
+    @PluginMethod
+    public void saveSnapshot(PluginCall call) {
+        String json = call.getString("json", "");
+        new WidgetStore(getContext()).saveSnapshot(json);
+        WidgetRenderer.refreshAll(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getPendingEdits(PluginCall call) {
+        List<WidgetLogic.Edit> edits = new WidgetStore(getContext()).loadEdits();
+        JSArray arr = new JSArray();
+        long maxAt = 0;
+        for (WidgetLogic.Edit e : edits) {
+            JSObject o = new JSObject();
+            o.put("taskId", e.taskId);
+            if (e.status != null) o.put("status", e.status);
+            if (e.hasPrio) {
+                o.put("priorityLetter", e.letter);
+                if (e.number >= 0) o.put("priorityNumber", e.number); else o.put("priorityNumber", JSObject.NULL);
+            }
+            o.put("at", e.at);
+            arr.put(o);
+            if (e.at > maxAt) maxAt = e.at;
+        }
+        JSObject ret = new JSObject();
+        ret.put("edits", arr);
+        ret.put("upTo", maxAt);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void ackEdits(PluginCall call) {
+        Double upTo = call.getDouble("upTo", 0.0);
+        new WidgetStore(getContext()).ackEdits(upTo == null ? 0L : upTo.longValue());
+        WidgetRenderer.refreshAll(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void consumeLaunchTask(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("taskId", new WidgetStore(getContext()).consumeLaunchTask());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void pin(PluginCall call) {
+        String kind = call.getString("kind", "list");
+        Class<?> cls;
+        switch (kind) {
+            case "daily": cls = DailyWidgetProvider.class; break;
+            case "matrix_all": cls = MatrixWidgetProvider.class; break;
+            case "q1": cls = Quadrant1WidgetProvider.class; break;
+            case "q2": cls = Quadrant2WidgetProvider.class; break;
+            case "q3": cls = Quadrant3WidgetProvider.class; break;
+            case "q4": cls = Quadrant4WidgetProvider.class; break;
+            default: cls = ListWidgetProvider.class;
+        }
+        JSObject ret = new JSObject();
+        boolean ok = false;
+        try {
+            AppWidgetManager m = AppWidgetManager.getInstance(getContext());
+            if (Build.VERSION.SDK_INT >= 26 && m.isRequestPinAppWidgetSupported()) {
+                ok = m.requestPinAppWidget(new ComponentName(getContext(), cls), null, null);
+            }
+        } catch (Exception ignored) {
+        }
+        ret.put("requested", ok);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void hasWidgets(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("any", WidgetRenderer.hasAny(getContext()));
+        call.resolve(ret);
+    }
+}

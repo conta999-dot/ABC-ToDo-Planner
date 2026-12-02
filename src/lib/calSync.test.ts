@@ -47,42 +47,63 @@ test('sync id is 8 chars, deterministic, and practically collision-free', () => 
   assert.ok(seen.size >= 19998);
 });
 
-test('title: 記号 重要度緊急度 内容（アプリの達成状況記号）, and round trip', () => {
+test('title: [記号] 重要度緊急度 内容（アプリの達成状況記号）, and round trip', () => {
   const t = mk({ id: 'a', title: '企画書を提出', priorityLetter: 'A', priorityNumber: 1 });
-  // 未達成は記号なし（アプリでも空欄）
-  assert.equal(buildSyncTitle(t), 'A1 企画書を提出');
-  assert.equal(buildSyncTitle({ ...t, status: 'completed' }), '✓ A1 企画書を提出');
-  assert.equal(buildSyncTitle({ ...t, status: 'postponed' }), '→ A1 企画書を提出');
-  assert.equal(buildSyncTitle({ ...t, status: 'delegated' }), '○ A1 企画書を提出');
-  assert.equal(buildSyncTitle({ ...t, status: 'in_progress' }), '・ A1 企画書を提出');
-  assert.equal(buildSyncTitle(mk({ id: 'b', title: '3Dプリンター', priorityLetter: '', priorityNumber: null })), '3Dプリンター');
-  assert.equal(buildSyncTitle(mk({ id: 'b2', title: '3Dプリンター', status: 'delegated', priorityLetter: '', priorityNumber: null })), '○ 3Dプリンター');
-  // 読み取り（新形式）
-  assert.deepEqual(parseSyncTitle('✓ A1 企画書を提出'), { structured: true, status: 'completed', letter: 'A', number: 1, name: '企画書を提出' });
-  assert.deepEqual(parseSyncTitle('⇢ B2 会議'), { structured: true, status: 'postponed', letter: 'B', number: 2, name: '会議' });
-  assert.deepEqual(parseSyncTitle('◯ C3 電話'), { structured: true, status: 'delegated', letter: 'C', number: 3, name: '電話' });
-  assert.deepEqual(parseSyncTitle('・ A案の検討'), { structured: true, status: 'in_progress', letter: '', number: null, name: 'A案の検討' });
-  assert.deepEqual(parseSyncTitle('A1 企画書'), { structured: true, status: 'pending', letter: 'A', number: 1, name: '企画書' });
-  assert.equal(parseSyncTitle('✓ 5 見積もり').number, 5);
-  // 記号なし・重要度なしは「自由に書いた題名」。状況や重要度は読み取らない
+  // 未達成は [　]（全角スペース U+3000）
+  assert.equal(buildSyncTitle(t), '[\u3000] A1 企画書を提出');
+  assert.equal(buildSyncTitle({ ...t, status: 'completed' }), '[✓] A1 企画書を提出');
+  assert.equal(buildSyncTitle({ ...t, status: 'postponed' }), '[→] A1 企画書を提出');
+  assert.equal(buildSyncTitle({ ...t, status: 'delegated' }), '[○] A1 企画書を提出');
+  assert.equal(buildSyncTitle({ ...t, status: 'in_progress' }), '[・] A1 企画書を提出');
+  assert.equal(buildSyncTitle(mk({ id: 'b', title: '3Dプリンター', priorityLetter: '', priorityNumber: null })), '[\u3000] 3Dプリンター');
+  assert.equal(buildSyncTitle(mk({ id: 'b2', title: '3Dプリンター', status: 'delegated', priorityLetter: '', priorityNumber: null })), '[○] 3Dプリンター');
+  // 読み取り: かっこの中が達成状況
+  assert.deepEqual(parseSyncTitle('[✓] A1 企画書を提出'), { structured: true, status: 'completed', letter: 'A', number: 1, name: '企画書を提出' });
+  assert.deepEqual(parseSyncTitle('[⇢] B2 会議'), { structured: true, status: 'postponed', letter: 'B', number: 2, name: '会議' });
+  assert.deepEqual(parseSyncTitle('[◯] C3 電話'), { structured: true, status: 'delegated', letter: 'C', number: 3, name: '電話' });
+  assert.deepEqual(parseSyncTitle('[・] A案の検討'), { structured: true, status: 'in_progress', letter: '', number: null, name: 'A案の検討' });
+  assert.equal(parseSyncTitle('［✔］ 5 見積もり').status, 'completed');
+  assert.equal(parseSyncTitle('［✔］ 5 見積もり').number, 5);
+  // 空欄の [　] [ ] [] [全角空欄] はどれも未達成（重要度があってもなくても）
+  for (const head of ['[\u3000]', '[ ]', '[]', '［\u3000］', '[  ]', '[\u2003]', '[\u2007]', '[\u2800]', '[\u3164]']) {
+    const r1 = parseSyncTitle(`${head} 企画書を提出`);
+    assert.deepEqual([r1.structured, r1.status, r1.letter, r1.number, r1.name], [true, 'pending', '', null, '企画書を提出'], head);
+    const r2 = parseSyncTitle(`${head} A1 企画書を提出`);
+    assert.deepEqual([r2.structured, r2.status, r2.letter, r2.number, r2.name], [true, 'pending', 'A', 1, '企画書を提出'], head);
+  }
+  // かっこがない自由な題名・かっこの中が記号でない題名は、内容だけ
   assert.equal(parseSyncTitle('自由に書いた題名').structured, false);
   assert.equal(parseSyncTitle('3Dプリンター').structured, false);
   assert.equal(parseSyncTitle('A案の検討').structured, false);
-  // 記号に見える文字で始まる題名（後ろにスペースがない）は題名の一部
-  assert.deepEqual(parseSyncTitle('○○商事に連絡').structured, false);
-  assert.equal(parseSyncTitle('○○商事に連絡').name, '○○商事に連絡');
-  // 旧形式（v0.8.0）も読める
+  assert.equal(parseSyncTitle('[重要] 資料作成').structured, false);
+  assert.equal(parseSyncTitle('[重要] 資料作成').name, '[重要] 資料作成');
+  assert.equal(parseSyncTitle('○○商事に連絡').structured, false);
+  // 「○ 買う」という題名のタスクも誤認しない（往復しても未達成のまま）
+  const circle = mk({ id: 'c', title: '○ 買う', priorityLetter: '', priorityNumber: null });
+  assert.equal(buildSyncTitle(circle), '[\u3000] ○ 買う');
+  const rc = parseSyncTitle(buildSyncTitle(circle));
+  assert.deepEqual([rc.status, rc.letter, rc.number, rc.name], ['pending', '', null, '○ 買う']);
+  const rc2 = parseSyncTitle(buildSyncTitle({ ...circle, status: 'completed', priorityLetter: 'B', priorityNumber: 1 }));
+  assert.deepEqual([rc2.status, rc2.letter, rc2.number, rc2.name], ['completed', 'B', 1, '○ 買う']);
+  // 題名にかっこがあるタスクも往復できる
+  const br = parseSyncTitle(buildSyncTitle(mk({ id: 'd', title: '[重要] 資料', status: 'postponed' })));
+  assert.deepEqual([br.status, br.name], ['postponed', '[重要] 資料']);
+  // 旧形式 v0.8.1（かっこなし）も読める
+  assert.deepEqual(parseSyncTitle('✓ A1 企画書を提出'), { structured: true, status: 'completed', letter: 'A', number: 1, name: '企画書を提出' });
+  assert.deepEqual(parseSyncTitle('A1 企画書'), { structured: true, status: 'pending', letter: 'A', number: 1, name: '企画書' });
+  // 旧形式 v0.8.0（【済】）も読める
   assert.deepEqual(parseSyncTitle('【済】A1 企画書を提出'), { structured: true, status: 'completed', letter: 'A', number: 1, name: '企画書を提出' });
   const p = parseSyncTitle('【未】3Dプリンター');
   assert.deepEqual([p.status, p.letter, p.number, p.name], ['pending', '', null, '3Dプリンター']);
   const q = parseSyncTitle('【進行中】A案の検討');
   assert.deepEqual([q.status, q.letter, q.number, q.name], ['in_progress', '', null, 'A案の検討']);
-  assert.equal(parseSyncTitle('【未】5 見積もり').number, 5);
   // 往復
   for (const st of ['pending', 'completed', 'postponed', 'delegated', 'in_progress'] as const) {
-    const tt = mk({ id: 'r', title: 'ご挨拶に行く', status: st, priorityLetter: 'B', priorityNumber: 4 });
-    const r = parseSyncTitle(buildSyncTitle(tt));
-    assert.deepEqual([r.status, r.letter, r.number, r.name], [st, 'B', 4, 'ご挨拶に行く']);
+    for (const [L, N] of [['B', 4], ['', null]] as const) {
+      const tt = mk({ id: 'r', title: 'ご挨拶に行く', status: st, priorityLetter: L, priorityNumber: N });
+      const r = parseSyncTitle(buildSyncTitle(tt));
+      assert.deepEqual([r.status, r.letter, r.number, r.name], [st, L, N, 'ご挨拶に行く']);
+    }
   }
 });
 
@@ -135,7 +156,7 @@ test('plan: creates events for new tasks in the window, then is stable (no dupli
   assert.equal(p1.upserts.length, 2);
   assert.equal(p1.stats.created, 2);
   const t1u = p1.upserts.find((u) => u.taskId === 't1')!;
-  assert.equal(t1u.title, 'A1 会議');
+  assert.equal(t1u.title, '[\u3000] A1 会議');
   assert.equal(t1u.time, '08:00');
   assert.equal(t1u.allDay, false);
   assert.equal(p1.upserts.find((u) => u.taskId === 't2')!.allDay, true);
@@ -191,7 +212,7 @@ test('plan: calendar-side edits are pulled into the task (title/status/priority/
   assert.equal(p.stats.conflicts, 0);
   // 取り込み後は書式を整えて書き戻す（題名が正しい形に）
   assert.equal(p.upserts.length, 1);
-  assert.equal(p.upserts[0].title, '✓ A5 会議の準備');
+  assert.equal(p.upserts[0].title, '[✓] A5 会議の準備');
   assert.equal(p.upserts[0].time, '10:30');
   // 閉じるとき（pull=false）は取り込まず、何も書かない
   const closing = planCalendarSync(base(c.tasks, [ev], { pull: false }));
@@ -212,11 +233,19 @@ test('migration: existing v0.8.0 events (【済】…) are rewritten to the symb
   for (const pull of [true, false]) {
     const p = planCalendarSync(base(oldTasks, [oldEv], { pull }));
     assert.equal(p.upserts.length, 1, `pull=${pull}`);
-    assert.equal(p.upserts[0].title, '✓ B2 会議');
+    assert.equal(p.upserts[0].title, '[✓] B2 会議');
     assert.equal(p.upserts[0].eventId, oldEv.eventId);
     assert.equal(p.taskPatches['t1']?.title, undefined);
     assert.equal(p.taskPatches['t1']?.status, undefined);
   }
+  // v0.8.1 形式（かっこなし）の予定も同様に一度だけ書き換わる
+  const ev081 = { ...c.events[0], title: '✓ B2 会議' };
+  const t081 = c.tasks.map((t) => ({ ...t, calSyncHash: contentHash(ev081) }));
+  const p081 = planCalendarSync(base(t081, [ev081]));
+  assert.equal(p081.upserts.length, 1);
+  assert.equal(p081.upserts[0].title, '[✓] B2 会議');
+  const c081 = commit(t081, [ev081], p081);
+  assert.equal(planCalendarSync(base(c081.tasks, c081.events)).upserts.length, 0);
   // 書き込み後は安定（もう更新しない）
   const p1 = planCalendarSync(base(oldTasks, [oldEv]));
   const c2 = commit(oldTasks, [oldEv], p1);
@@ -227,12 +256,12 @@ test('plan: both sides changed → app wins and it is counted', () => {
   const tasks = [mk({ id: 't1', title: '会議' })];
   const c = commit(tasks, [], planCalendarSync(base(tasks)));
   const local = c.tasks.map((t) => ({ ...t, notes: 'アプリで書いたメモ' }));
-  const ev = { ...c.events[0], title: 'B1 カレンダーで変えた' };
+  const ev = { ...c.events[0], title: '[ ] B1 カレンダーで変えた' };
   const p = planCalendarSync(base(local, [ev]));
   assert.equal(p.stats.conflicts, 1);
   assert.equal(p.upserts.length, 1);
   assert.equal(p.upserts[0].kind, 'conflict');
-  assert.equal(p.upserts[0].title, 'B1 会議');
+  assert.equal(p.upserts[0].title, '[\u3000] B1 会議');
   assert.equal(p.taskPatches['t1']?.title, undefined);
 });
 

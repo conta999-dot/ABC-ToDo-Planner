@@ -127,15 +127,18 @@ const SYMBOL_STATUS: Record<string, TaskStatus> = {
 const priorityText = (t: Pick<Task, 'priorityLetter' | 'priorityNumber'>): string =>
   `${t.priorityLetter || ''}${t.priorityNumber ?? ''}`;
 
-/** 予定の題名: 達成状況の記号＋半角スペース＋重要度緊急度＋半角スペース＋タスク内容 例: ○ A1 企画書を提出（未達成は記号なし: A1 企画書を提出） */
+/** 未達成のときに[ ]の中へ入れる全角スペース（U+3000） */
+export const PENDING_MARK = '\u3000';
+
+/** 予定の題名: [達成状況の記号] 重要度緊急度 タスク内容 例: [○] A1 企画書を提出（未達成は全角スペース: [　] A1 企画書を提出）。かっこの後・重要度の後は半角スペース */
 export const buildSyncTitle = (t: Pick<Task, 'status' | 'priorityLetter' | 'priorityNumber' | 'title'>): string => {
   const p = priorityText(t);
-  const sym = statusSymbol(t.status);
-  return `${sym ? `${sym} ` : ''}${p ? `${p} ` : ''}${(t.title || '').trim()}`;
+  const sym = statusSymbol(t.status) || PENDING_MARK;
+  return `[${sym}] ${p ? `${p} ` : ''}${(t.title || '').trim()}`;
 };
 
 export interface ParsedSyncTitle {
-  /** 達成状況の記号・重要度の見出しがあったか（なければ状況・重要度・緊急度は読み取らない） */
+  /** 先頭の [記号] 等の見出しがあったか（なければ状況・重要度・緊急度は読み取らない） */
   structured: boolean;
   status?: TaskStatus;
   letter: PriorityLetter;
@@ -156,13 +159,26 @@ const parsePriorityHead = (rest: string): { letter: PriorityLetter; number: numb
 
 export const parseSyncTitle = (title: string): ParsedSyncTitle => {
   const raw = (title || '').trim();
-  // 旧形式: 【済】A1 内容
+  // 現行形式: [✓] A1 内容 / [　] A1 内容（[ ] [] [　] はどれも未達成）。全角の［］も可
+  const bm = raw.match(/^[\[［]([^\]］]*)[\]］][\s　]*([\s\S]*)$/);
+  if (bm) {
+    // 空欄の候補: 半角・全角スペース、各種の幅のスペース、点字の空白(U+2800)、ハングルのフィラー(U+3164)、ゼロ幅
+    const inner = bm[1].replace(/[\s\u2800\u3164\u200b\ufeff]/g, '');
+    const status: TaskStatus | undefined = inner === '' ? 'pending' : SYMBOL_STATUS[inner];
+    // かっこの中が達成状況の記号でなければ、題名の一部（例: [重要] 資料）として扱う
+    if (status) {
+      const pr = parsePriorityHead(bm[2].trim());
+      return { structured: true, status, letter: pr.letter, number: pr.number, name: pr.rest.trim() };
+    }
+    return { structured: false, letter: '', number: null, name: raw };
+  }
+  // 旧形式（v0.8.0）: 【済】A1 内容
   const m = raw.match(/^【([^】]*)】[\s　]*([\s\S]*)$/);
   if (m) {
     const pr = parsePriorityHead(m[2].trim());
     return { structured: true, status: LABEL_STATUS[m[1].trim()], letter: pr.letter, number: pr.number, name: pr.rest.trim() };
   }
-  // 新形式: ○ A1 内容 / ✓ 内容 / A1 内容（記号なし＝未達成）
+  // 旧形式（v0.8.1）: ○ A1 内容 / ✓ 内容 / A1 内容（記号なし＝未達成）。次の同期で現行形式に書き換わる
   const sm = raw.match(/^(.)[\s　]+([\s\S]*)$/u);
   if (sm && SYMBOL_STATUS[sm[1]] && sm[2].trim()) {
     const pr = parsePriorityHead(sm[2].trim());
