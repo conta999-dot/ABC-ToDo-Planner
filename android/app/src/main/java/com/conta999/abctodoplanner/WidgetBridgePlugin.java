@@ -2,6 +2,8 @@ package com.conta999.abctodoplanner;
 
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 
 import com.getcapacitor.JSArray;
@@ -101,6 +103,46 @@ public class WidgetBridgePlugin extends Plugin {
     public void hasWidgets(PluginCall call) {
         JSObject ret = new JSObject();
         ret.put("any", WidgetRenderer.hasAny(getContext()));
+        call.resolve(ret);
+    }
+
+    /** 設定画面の診断表示用: 入っているアプリの版・ウィジェット登録数・追加ボタンが使えるか */
+    @PluginMethod
+    public void diagnose(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            ret.put("versionName", pi.versionName);
+            ret.put("versionCode", Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode);
+        } catch (Exception e) {
+            ret.put("versionName", "?");
+            ret.put("versionCode", -1);
+        }
+        ret.put("sdk", Build.VERSION.SDK_INT);
+        int registered = -1;
+        boolean pin = false;
+        try {
+            AppWidgetManager m = AppWidgetManager.getInstance(getContext());
+            if (Build.VERSION.SDK_INT >= 26) {
+                pin = m.isRequestPinAppWidgetSupported();
+                registered = m.getInstalledProvidersForPackage(getContext().getPackageName(), null).size();
+            }
+        } catch (Exception ignored) {
+        }
+        ret.put("registeredProviders", registered);
+        ret.put("pinSupported", pin);
+        Class<?>[] all = {DailyWidgetProvider.class, MatrixWidgetProvider.class, Quadrant1WidgetProvider.class,
+                Quadrant2WidgetProvider.class, Quadrant3WidgetProvider.class, Quadrant4WidgetProvider.class, ListWidgetProvider.class};
+        int enabled = 0;
+        for (Class<?> c : all) {
+            try {
+                int st = getContext().getPackageManager().getComponentEnabledSetting(new ComponentName(getContext(), c));
+                if (st != PackageManager.COMPONENT_ENABLED_STATE_DISABLED && st != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER) enabled++;
+            } catch (Exception ignored) {
+            }
+        }
+        ret.put("enabledReceivers", enabled);
+        ret.put("totalReceivers", all.length);
         call.resolve(ret);
     }
 }

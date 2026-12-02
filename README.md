@@ -5,7 +5,7 @@
 - アプリ名: **ABC ToDo Planner**
 - Google Play 掲載名（予定）: **ABC ToDo Planner**
 - パッケージ ID: `com.conta999.abctodoplanner`
-- バージョン: 0.9.1（versionCode 28）
+- バージョン: 0.9.1（versionCode 29）
 - Firebase プロジェクト: `abc-todo-planner-1b179`
 - PC 版: https://conta999-dot.github.io/ABC-ToDo-Planner/
 
@@ -200,3 +200,8 @@ npx cap sync android # dist を Android プロジェクトへ同期
 ```
 
 リリース用 APK は `android/app/build.gradle` の署名設定（git 管理外の `keystore.properties`）を使って組み立てます。キーストアはリポジトリに含めないでください。紛失すると Play の更新署名ができなくなります。
+
+## ウィジェットが一覧に出ないとき（v0.9.1 で診断を追加）
+- 設定 →「ホーム画面ウィジェット」の下に「診断：アプリ 0.9.1（versionCode 29）／ウィジェット登録 7 種類」と出れば、入っているのは新しい版です。
+- 「診断：…古い版が入っています」と出る、または診断の行がない／「ウィジェットは Android アプリ版だけの機能です」と出るときは、新しい APK が入っていない（Web 版を開いている）状態です。
+- 公開前の確認は `scripts/verify-apk.sh <APK>` で行います（receiver 7 つ・exported・meta-data・xml・layout・権限・設定画面の文字列・署名）。

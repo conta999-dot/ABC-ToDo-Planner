@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LayoutGrid } from 'lucide-react';
-import { WidgetKind, isWidgetPlatform, pinWidget } from '../lib/widgetBridge';
+import { WidgetDiagnosis, WidgetKind, diagnoseWidgets, isWidgetPlatform, pinWidget } from '../lib/widgetBridge';
 
 const KINDS: { kind: WidgetKind; label: string; note: string }[] = [
   { kind: 'daily', label: 'デイリー', note: '日ごとのタスク（‹ › で日付移動）' },
@@ -15,7 +15,30 @@ const KINDS: { kind: WidgetKind; label: string; note: string }[] = [
 /** 設定画面の「ホーム画面ウィジェット」（Android のみ） */
 export function WidgetSettings() {
   const [msg, setMsg] = useState('');
-  if (!isWidgetPlatform()) return null;
+  const [diag, setDiag] = useState<WidgetDiagnosis | null | undefined>(undefined);
+  const native = isWidgetPlatform();
+  useEffect(() => {
+    if (!native) return;
+    let alive = true;
+    void diagnoseWidgets().then((d) => {
+      if (alive) setDiag(d);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [native]);
+  if (!native) {
+    // Web / ブラウザ / PWA では追加できない。「出ない」ことに気づけるよう、理由を表示する
+    return (
+      <div className="mb-6" id="settings-widgets">
+        <h3 className="text-xs font-bold text-zinc-400 dark:text-zinc-500 mb-2.5 uppercase tracking-wider">ホーム画面ウィジェット</h3>
+        <div className="p-4 bg-zinc-50 dark:bg-zinc-950 border border-zinc-150 dark:border-zinc-850 rounded-xl text-[0.8125rem] font-semibold text-zinc-500 dark:text-zinc-400" id="widget-web-note">
+          ウィジェットは Android アプリ版（APK）だけの機能です。いま開いているのは Web 版（ブラウザ／ホーム画面に追加した Web アプリ）なので、追加ボタンは出ません。
+          GitHub の「最新版 APK」を入れたアプリでこの画面を開いてください。
+        </div>
+      </div>
+    );
+  }
   const add = async (kind: WidgetKind) => {
     const ok = await pinWidget(kind);
     setMsg(ok ? 'ホーム画面に追加する確認が出ます。「追加」を押してください。' : 'このホームアプリでは、ここから追加できません。ホーム画面の空いた所を長押し →「ウィジェット」→「ABC ToDo Planner」から追加してください。');
@@ -43,6 +66,13 @@ export function WidgetSettings() {
               </span>
             </button>
           ))}
+        </div>
+        <div className="text-[0.75rem] font-semibold text-zinc-500 dark:text-zinc-400" id="widget-diagnosis">
+          {diag === undefined
+            ? '診断中…'
+            : diag === null
+              ? '診断：このアプリの版にはウィジェット機能が入っていません（古い版が入っています）。最新版の APK を上書きインストールしてください。'
+              : `診断：アプリ ${diag.versionName}（versionCode ${diag.versionCode}）／ウィジェット登録 ${diag.registeredProviders < 0 ? '確認不可' : `${diag.registeredProviders} 種類`}（正常は ${diag.totalReceivers}）／有効 ${diag.enabledReceivers}／追加ボタン ${diag.pinSupported ? '使えます' : 'このホームアプリでは使えません（長押しで追加）'}`}
         </div>
         {msg && <div className="text-[0.8125rem] font-bold text-emerald-700 dark:text-emerald-400" id="widget-pin-msg">{msg}</div>}
         <ul className="text-[0.75rem] font-semibold text-zinc-500 dark:text-zinc-400 list-disc ml-5 space-y-0.5">

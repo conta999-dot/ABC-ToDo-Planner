@@ -9,6 +9,7 @@
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_matrix"
+    android:previewImage="@drawable/widget_preview"
     android:previewLayout="@layout/widget_matrix"
     android:configure="com.conta999.abctodoplanner.WidgetConfigActivity"
     android:widgetCategory="home_screen"

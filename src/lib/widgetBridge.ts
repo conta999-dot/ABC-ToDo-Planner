@@ -16,6 +16,17 @@ interface WidgetBridgePlugin {
   consumeLaunchTask(): Promise<{ taskId: string; view?: string }>;
   pin(options: { kind: WidgetKind }): Promise<{ requested: boolean }>;
   hasWidgets(): Promise<{ any: boolean }>;
+  diagnose(): Promise<WidgetDiagnosis>;
+}
+
+export interface WidgetDiagnosis {
+  versionName: string;
+  versionCode: number;
+  sdk: number;
+  registeredProviders: number;
+  pinSupported: boolean;
+  enabledReceivers: number;
+  totalReceivers: number;
 }
 
 const Bridge = registerPlugin<WidgetBridgePlugin>('WidgetBridge');
@@ -91,6 +102,16 @@ export const consumeWidgetLaunch = async (): Promise<{ taskId: string; view: str
     return { taskId: r.taskId || '', view: r.view || '' };
   } catch {
     return { taskId: '', view: '' };
+  }
+};
+
+/** 設定画面の診断表示（Android のアプリ版のみ。取れなければ null＝古い版のアプリ） */
+export const diagnoseWidgets = async (): Promise<WidgetDiagnosis | null> => {
+  if (!isWidgetPlatform()) return null;
+  try {
+    return await Bridge.diagnose();
+  } catch {
+    return null;
   }
 };
 
