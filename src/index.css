@@ -57,15 +57,38 @@ html.is-web { font-size: 112.5%; }
   }
 }
 
-/* Android のステータスバー・ナビゲーションバーと重ならないようにする（edge-to-edge 対応） */
+/* Android のステータスバー・ナビゲーションバーと重ならないようにする（edge-to-edge 対応、v0.9.1〜）
+ * 下／上の余白は、次の 3 つの「大きいほう」を使う（足し算にはしない）:
+ *   --nav-bar-height / --status-bar-height … ネイティブ（WindowInsets）から渡す値（src/lib/insets.ts）
+ *   --safe-area-inset-*                    … Capacitor が WebView に入れる値
+ *   env(safe-area-inset-*)                 … WebView 自身の値（viewport-fit=cover）
+ * WebView によってどれかが 0 になるため。Web 版・PC ではすべて 0 なので余白は増えない。 */
+:root {
+  --abc-inset-bottom: max(var(--nav-bar-height, 0px), var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --abc-inset-top: max(var(--status-bar-height, 0px), var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+}
 .app-shell {
-  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  padding-top: var(--abc-inset-top);
 }
+/* 下部に固定している要素（タブとクイック入力欄）: ナビゲーションバーの高さの分だけ上にずらす */
 .app-bottom {
-  padding-bottom: calc(0.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  padding-bottom: calc(0.75rem + var(--abc-inset-bottom));
 }
-@media (min-width: 640px) {
-  .app-bottom { padding-bottom: 0.75rem; }
+/* 下部の固定バーが出ない画面（詳細・編集）では、スクロール領域の最後に余白を確保する */
+.app-main-no-bottom {
+  padding-bottom: calc(0.75rem + var(--abc-inset-bottom));
+}
+/* ポップアップ（モーダル）の下端・上端もバーに隠れないようにする */
+.modal-backdrop {
+  padding-bottom: calc(1rem + var(--abc-inset-bottom)) !important;
+  padding-top: calc(1rem + var(--abc-inset-top)) !important;
+}
+/* 下部の通知（トースト）は固定バーの上に出す */
+.toast-bottom {
+  bottom: calc(10rem + var(--abc-inset-bottom));
+}
+@media (min-width: 1024px) {
+  .toast-bottom { bottom: calc(7rem + var(--abc-inset-bottom)); }
 }
 
 /* Custom scrollbars and transition tweaks */

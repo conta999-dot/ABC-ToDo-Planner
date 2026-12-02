@@ -13,7 +13,7 @@ interface WidgetBridgePlugin {
   saveSnapshot(options: { json: string }): Promise<void>;
   getPendingEdits(): Promise<{ edits: RawWidgetEdit[]; upTo: number }>;
   ackEdits(options: { upTo: number }): Promise<void>;
-  consumeLaunchTask(): Promise<{ taskId: string }>;
+  consumeLaunchTask(): Promise<{ taskId: string; view?: string }>;
   pin(options: { kind: WidgetKind }): Promise<{ requested: boolean }>;
   hasWidgets(): Promise<{ any: boolean }>;
 }
@@ -83,12 +83,14 @@ export const ackWidgetEdits = async (upTo: number): Promise<void> => {
   }
 };
 
-export const consumeWidgetLaunchTask = async (): Promise<string> => {
-  if (!isWidgetPlatform()) return '';
+/** ウィジェットの題名／「アプリを開く通知」から開かれたときの行き先（なければ空） */
+export const consumeWidgetLaunch = async (): Promise<{ taskId: string; view: string }> => {
+  if (!isWidgetPlatform()) return { taskId: '', view: '' };
   try {
-    return (await Bridge.consumeLaunchTask()).taskId || '';
+    const r = await Bridge.consumeLaunchTask();
+    return { taskId: r.taskId || '', view: r.view || '' };
   } catch {
-    return '';
+    return { taskId: '', view: '' };
   }
 };
 

@@ -17,6 +17,7 @@ final class WidgetStore {
     private static final String K_SNAPSHOT = "snapshot";
     private static final String K_EDITS = "edits";
     private static final String K_LAUNCH = "launch_task";
+    private static final String K_LAUNCH_VIEW = "launch_view";
 
     static final int DEFAULT_BG = 0xFFFFFF;
     static final int DEFAULT_ALPHA = 92; // 不透明度 %
@@ -63,6 +64,16 @@ final class WidgetStore {
 
     void setLaunchTask(String id) {
         sp.edit().putString(K_LAUNCH, id == null ? "" : id).commit();
+    }
+
+    void setLaunchView(String v) {
+        sp.edit().putString(K_LAUNCH_VIEW, v == null ? "" : v).commit();
+    }
+
+    String consumeLaunchView() {
+        String v = sp.getString(K_LAUNCH_VIEW, "");
+        if (!v.isEmpty()) sp.edit().remove(K_LAUNCH_VIEW).commit();
+        return v;
     }
 
     String consumeLaunchTask() {

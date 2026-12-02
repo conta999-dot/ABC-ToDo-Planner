@@ -65,7 +65,9 @@ public class WidgetBridgePlugin extends Plugin {
     @PluginMethod
     public void consumeLaunchTask(PluginCall call) {
         JSObject ret = new JSObject();
-        ret.put("taskId", new WidgetStore(getContext()).consumeLaunchTask());
+        WidgetStore st = new WidgetStore(getContext());
+        ret.put("taskId", st.consumeLaunchTask());
+        ret.put("view", st.consumeLaunchView());
         call.resolve(ret);
     }
 

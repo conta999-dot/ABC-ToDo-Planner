@@ -12,8 +12,29 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DeviceCalendarPlugin.class);
         registerPlugin(VoiceInputPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);
+        registerPlugin(SystemInsetsPlugin.class);
+        registerPlugin(OpenPromptPlugin.class);
         super.onCreate(savedInstanceState);
         rememberWidgetTask(getIntent());
+        watchInsets();
+    }
+
+    private String lastInsets = "";
+
+    /** ナビゲーションバー等の高さが変わったら（向きの変更・キーボードなど）、WebView に CSS 変数用の値を送る */
+    private void watchInsets() {
+        final android.webkit.WebView web = getBridge().getWebView();
+        web.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                com.getcapacitor.JSObject o = SystemInsetsPlugin.compute(web);
+                if (o == null) return;
+                String json = o.toString();
+                if (json.equals(lastInsets)) return;
+                lastInsets = json;
+                web.evaluateJavascript("window.__abcSetInsets&&window.__abcSetInsets(" + json + ")", null);
+            }
+        });
     }
 
     @Override
@@ -29,6 +50,12 @@ public class MainActivity extends BridgeActivity {
         if (id != null && !id.isEmpty()) {
             new WidgetStore(this).setLaunchTask(id);
             intent.removeExtra("openTaskId");
+        }
+        // 「アプリを開く通知」を押して開いたとき: デイリーを表示する
+        String view = intent.getStringExtra("openView");
+        if (view != null && !view.isEmpty()) {
+            new WidgetStore(this).setLaunchView(view);
+            intent.removeExtra("openView");
         }
     }
 }

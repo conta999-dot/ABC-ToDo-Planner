@@ -53,7 +53,9 @@ import { checkVoiceAvailable, listenOnce } from './lib/speech';
 import { parseVoiceInput, voiceToQuickText } from './lib/voiceParse';
 import { CalendarSyncDialogs, CalendarSyncHeaderButton, CalendarSyncSettings } from './components/CalendarSync';
 import { WidgetSettings } from './components/WidgetSettings';
-import { ackWidgetEdits, applyWidgetEdits, consumeWidgetLaunchTask, getPendingWidgetEdits, isWidgetPlatform, saveWidgetSnapshot } from './lib/widgetBridge';
+import { installSystemInsets } from './lib/insets';
+import { OpenPromptSettings } from './components/OpenPromptSettings';
+import { ackWidgetEdits, applyWidgetEdits, consumeWidgetLaunch, getPendingWidgetEdits, isWidgetPlatform, saveWidgetSnapshot } from './lib/widgetBridge';
 import { carryOverOverdueTasks } from './lib/carryOver';
 import {
   loadLocalTagSettings,
@@ -922,6 +924,11 @@ export default function App() {
     runCarryOverRef.current();
   };
 
+  // v0.9.1: ナビゲーションバー・ステータスバーの高さをネイティブから受け取る（Android のみ）
+  useEffect(() => {
+    installSystemInsets();
+  }, []);
+
   // v0.9.0: ホーム画面ウィジェット（Android のみ・端末内で完結）
   // 1) タスクが変わるたびにウィジェット用の一覧を書き出す（読み込み前の空の一覧は書かない）
   useEffect(() => {
@@ -943,8 +950,13 @@ export default function App() {
       }
       await ackWidgetEdits(upTo);
     }
-    const openId = await consumeWidgetLaunchTask();
-    if (openId && getLocalTasks().some((t) => t.id === openId)) handleSelectTaskForDetail(openId);
+    const launch = await consumeWidgetLaunch();
+    if (launch.taskId && getLocalTasks().some((t) => t.id === launch.taskId)) handleSelectTaskForDetail(launch.taskId);
+    else if (launch.view === 'daily') {
+      // 「アプリを開く通知」を押して開いたとき: 今日のデイリーを表示する
+      setCurrentView('daily');
+      setSelectedDate(getLocalDateString());
+    }
   };
   const processWidgetInboxRef = useRef(processWidgetInbox);
   processWidgetInboxRef.current = processWidgetInbox;
@@ -1813,7 +1825,7 @@ export default function App() {
       <main 
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="w-full min-w-0 px-2 sm:px-4 lg:px-6 py-2 sm:py-3 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col" 
+        className={`w-full min-w-0 px-2 sm:px-4 lg:px-6 py-2 sm:py-3 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col${currentView === 'detail' ? ' app-main-no-bottom' : ''}`} 
         id="view-panel-viewport"
       >
         
@@ -2401,6 +2413,8 @@ export default function App() {
             <CalendarSyncSettings api={calSync} />
 
             <WidgetSettings />
+
+            <OpenPromptSettings />
 
             {/* カレンダーへエクスポート（Android のみ・端末内カレンダーへ書き込み） */}
             {!calSync.settings.enabled && (
@@ -3253,7 +3267,7 @@ export default function App() {
       {/* ドラッグ中の表示と、変更結果の通知 */}
       <DragGhost visual={drag.visual} />
       {toast && (
-        <div className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-40 lg:bottom-28 z-[150] px-4 py-2.5 rounded-xl bg-zinc-900/95 text-white dark:bg-zinc-100 dark:text-zinc-900 text-sm font-bold shadow-xl max-w-[92vw]" id="app-toast" role="status">
+        <div className="toast-bottom pointer-events-none fixed left-1/2 -translate-x-1/2 z-[150] px-4 py-2.5 rounded-xl bg-zinc-900/95 text-white dark:bg-zinc-100 dark:text-zinc-900 text-sm font-bold shadow-xl max-w-[92vw]" id="app-toast" role="status">
           {toast}
         </div>
       )}
