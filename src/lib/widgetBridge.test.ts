@@ -65,3 +65,12 @@ test('apply: multiple edits in order', () => {
   assert.equal(r.tasks[0].status, 'completed');
   assert.equal(r.tasks[1].quadrant, 'III');
 });
+
+test('snapshot: completedDate is used when completedAt is missing', () => {
+  const tasks = [
+    mk({ id: 'old', status: 'completed', completedAt: null, completedDate: '2026-10-01' }),
+    mk({ id: 'new', status: 'completed', completedAt: null, completedDate: '2026-11-30' }),
+  ];
+  const s = JSON.parse(buildWidgetSnapshot(tasks, NOW));
+  assert.deepEqual(s.tasks.map((t: { id: string }) => t.id), ['new']);
+});

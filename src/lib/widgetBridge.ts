@@ -39,7 +39,7 @@ export const buildWidgetSnapshot = (tasks: Task[], now: number = Date.now()): st
   const keep = tasks.filter((t) => {
     if (t.status === 'deleted') return false;
     if (t.status === 'completed') {
-      const done = t.completedAt ? Date.parse(t.completedAt) : NaN;
+      const done = t.completedAt ? Date.parse(t.completedAt) : t.completedDate ? Date.parse(`${t.completedDate}T23:59:59`) : NaN;
       if (Number.isFinite(done) && now - done > 7 * DAY_MS) return false;
     }
     return true;
