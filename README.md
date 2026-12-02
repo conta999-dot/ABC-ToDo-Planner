@@ -5,7 +5,7 @@
 - アプリ名: **ABC ToDo Planner**
 - Google Play 掲載名（予定）: **ABC ToDo Planner**
 - パッケージ ID: `com.conta999.abctodoplanner`
-- バージョン: 0.9.0（versionCode 27）
+- バージョン: 0.9.1（versionCode 28）
 - Firebase プロジェクト: `abc-todo-planner-1b179`
 - PC 版: https://conta999-dot.github.io/ABC-ToDo-Planner/
 
@@ -129,9 +129,26 @@ Web 版は Firebase の Web 用クライアント設定（`firebase-applet-confi
 - ウィジェットでの変更は端末内に保存して即ウィジェットに反映し、アプリを開いたときにタスク本体（クラウド同期・カレンダー同期を含む）へ反映。アプリ側で後から更新されたタスクはアプリ側を優先
 - 実装: `WidgetStore`（保存）、`WidgetLogic`（並び・領域・変更の合成。JUnit テストあり）、`WidgetRenderer` / `WidgetListService`（表示）、`WidgetConfigActivity`（設定）、`WidgetActionActivity`（操作）、`WidgetBridgePlugin` と `src/lib/widgetBridge.ts`（アプリとの橋渡し）
 
-### 画面を開いたときの自動起動（未実装・見送り）
+### 画面を開いたときの自動起動（未実装・見送り）と、代わりの「アプリを開く通知」
 
-「スマホの画面が点いたら必ずアプリを起動する」は、Android の仕様上、アプリ側・端末側の権限許可だけでは実現できないため実装していません（常駐の通知つき前面サービスが必要、他のアプリの上に重ねて表示する特別な許可または全画面通知の許可が必要で、Google Play の審査・申告の対象、機種ごとの電池制限で止まる）。代わりに、ホーム画面ウィジェットで画面を開いた瞬間にタスクを確認できます。
+「スマホの画面が点いたら必ずアプリを起動する」は、Android の仕様上、アプリ側・端末側の権限許可だけでは実現できないため実装していません（常駐の通知つき前面サービスが必要、他のアプリの上に重ねて表示する特別な許可または全画面通知の許可が必要で、Google Play の審査・申告の対象、機種ごとの電池制限で止まる）。代わりに、ホーム画面ウィジェットと、次の通知で対応します。
+
+## 定期的にアプリを開く通知（Android のみ、v0.9.1〜）
+
+設定 →「定期的にアプリを開く通知」。チェックを入れると、開始時刻から終了時刻まで、決めた間隔（30分〜4時間）ごとに「今日の未達成 N件」と上位のタスク（重要度→緊急度の順）を通知します。通知を押すと、アプリがデイリー（今日）を開きます。
+
+- 仕組み: 端末内の WorkManager（15 分ごとに起きて、通知すべき枠があれば通知）。通知の許可だけを使い、正確な時刻のアラーム（alarm 権限）・常駐・全画面表示・サーバーは使いません。そのため通知は数分〜十数分ずれることがあり、電池の節約機能で遅れることもあります
+- 通知する枠: 開始時刻から間隔ごと（例: 09:00〜12:00・60 分 → 09:00 / 10:00 / 11:00 / 12:00）。同じ日の同じ枠では 1 回だけ。未達成が 0 件のときは通知しません。件数・内容はウィジェットと同じ一覧（アプリを最後に開いたときの内容＋ウィジェットでの変更）から作ります
+- 「テスト通知を出す」ボタンで、いますぐ 1 回確認できます
+- 実装: `OpenPromptLogic` / `OpenPromptWorker` / `OpenPromptScheduler` / `OpenPromptNotifier` / `OpenPromptPlugin`（JUnit テストあり）、`src/lib/openPrompt.ts`、`components/OpenPromptSettings.tsx`
+
+## 下部のボタンとナビゲーションバー（Android、v0.9.1〜）
+
+下部に固定しているタブ・クイック入力欄などが、Android のナビゲーションバー（ジェスチャーバーを含む）と重ならないようにしています。
+
+- 余白は `--nav-bar-height`（ネイティブの WindowInsets から `SystemInsetsPlugin` が渡す値）、Capacitor の `--safe-area-inset-bottom`、WebView の `env(safe-area-inset-bottom)` の「大きいほう」（足し算ではない）。`viewport-fit=cover` 済み。キーボード表示中はナビゲーションバー分を 0 にする（キーボードが上に来るため）。Android 15 の edge-to-edge 強制にも対応
+- 適用先: 下部バー（`.app-bottom`）、下部バーが出ない詳細・編集画面のスクロール領域の最後（`.app-main-no-bottom`）、ポップアップの上下、下部のトースト。スクロール領域は下部バーの上に収まるので、最後のタスクは隠れない
+- Web 版・PC では値がすべて 0 なので、見た目は変わらない
 
 ## 音声入力（Android のみ、v0.8.0〜）
 
