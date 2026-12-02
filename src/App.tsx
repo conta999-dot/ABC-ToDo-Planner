@@ -930,10 +930,13 @@ export default function App() {
   }, []);
 
   // v0.9.0: ホーム画面ウィジェット（Android のみ・端末内で完結）
-  // 1) タスクが変わるたびにウィジェット用の一覧を書き出す（読み込み前の空の一覧は書かない）
+  // 1) タスクが変わるたびにウィジェット用の一覧を書き出す（0 件の一覧は書かず、最後の正常な一覧を残す）
+  const latestWidgetTasksRef = useRef<Task[]>([]);
   useEffect(() => {
+    latestWidgetTasksRef.current = tasks;
     if (!isWidgetPlatform() || !carryOverReadyRef.current) return;
-    const timer = setTimeout(() => void saveWidgetSnapshot(tasks), 500);
+    // 短い待ちで書き出す（アプリを閉じる／ホームへ戻るときは、下の appStateChange ですぐ書き出す）
+    const timer = setTimeout(() => void saveWidgetSnapshot(tasks), 150);
     return () => clearTimeout(timer);
   }, [tasks]);
   // 2) ウィジェットでの変更を本体へ反映し、ウィジェットの題名から開かれたタスクの詳細を表示する
@@ -965,6 +968,8 @@ export default function App() {
     let handle: { remove: () => void } | undefined;
     void CapApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive) void processWidgetInboxRef.current();
+      // ホームへ戻る・他のアプリへ切り替えるときは、待たずにすぐ書き出す（JS のタイマーが止まる前に）
+      else if (carryOverReadyRef.current) void saveWidgetSnapshot(latestWidgetTasksRef.current);
     }).then((l) => {
       handle = l;
     });

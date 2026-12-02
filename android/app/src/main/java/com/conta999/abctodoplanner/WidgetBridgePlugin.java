@@ -28,9 +28,13 @@ public class WidgetBridgePlugin extends Plugin {
     @PluginMethod
     public void saveSnapshot(PluginCall call) {
         String json = call.getString("json", "");
-        new WidgetStore(getContext()).saveSnapshot(json);
+        Boolean definitive = call.getBoolean("definitive", false);
+        boolean accepted = new WidgetStore(getContext()).saveSnapshot(json, definitive != null && definitive);
+        // 受け入れなかったとき（空の一覧など）も、全ウィジェットは最後の正常な一覧で描き直す
         WidgetRenderer.refreshAll(getContext());
-        call.resolve();
+        JSObject ret = new JSObject();
+        ret.put("accepted", accepted);
+        call.resolve(ret);
     }
 
     @PluginMethod
@@ -142,6 +146,19 @@ public class WidgetBridgePlugin extends Plugin {
             }
         }
         ret.put("enabledReceivers", enabled);
+        WidgetStore store = new WidgetStore(getContext());
+        ret.put("snapshotCount", store.snapshotCount());
+        ret.put("snapshotAt", store.snapshotAt());
+        ret.put("pendingEdits", store.loadEdits().size());
+        // 各ウィジェットに「いま出る件数」（同じ一覧から同じ規則で数える）
+        java.util.List<WidgetLogic.WTask> tasksAll = store.loadTasks(true);
+        String today = WidgetLogic.today();
+        StringBuilder vis = new StringBuilder();
+        vis.append("一覧 ").append(WidgetLogic.select(tasksAll, "list", "all", today, today, false).size());
+        String[] qs = {"I", "II", "III", "IV"};
+        for (String q : qs) vis.append(" / ").append(q).append(" ").append(WidgetLogic.select(tasksAll, "matrix_all", q, today, today, false).size());
+        vis.append(" / 今日 ").append(WidgetLogic.select(tasksAll, "daily", "day", today, today, true).size());
+        ret.put("visible", vis.toString());
         ret.put("totalReceivers", all.length);
         call.resolve(ret);
     }

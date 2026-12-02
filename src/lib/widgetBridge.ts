@@ -10,7 +10,7 @@ import { PriorityLetter, Task, TaskStatus, getTaskQuadrant } from '../types';
 export type WidgetKind = 'daily' | 'matrix_all' | 'q1' | 'q2' | 'q3' | 'q4' | 'list';
 
 interface WidgetBridgePlugin {
-  saveSnapshot(options: { json: string }): Promise<void>;
+  saveSnapshot(options: { json: string; definitive?: boolean }): Promise<{ accepted?: boolean }>;
   getPendingEdits(): Promise<{ edits: RawWidgetEdit[]; upTo: number }>;
   ackEdits(options: { upTo: number }): Promise<void>;
   consumeLaunchTask(): Promise<{ taskId: string; view?: string }>;
@@ -24,6 +24,10 @@ export interface WidgetDiagnosis {
   versionCode: number;
   sdk: number;
   registeredProviders: number;
+  snapshotCount?: number;
+  snapshotAt?: number;
+  pendingEdits?: number;
+  visible?: string;
   pinSupported: boolean;
   enabledReceivers: number;
   totalReceivers: number;
@@ -67,10 +71,24 @@ export const buildWidgetSnapshot = (tasks: Task[], now: number = Date.now()): st
   return JSON.stringify({ v: 1, at: now, tasks: rows });
 };
 
+/**
+ * ウィジェットへ一覧を書き出す。
+ * - アプリのタスクが 0 件のとき（起動直後・同期の途中・読み込み失敗など）は書き出さない。ウィジェットは最後の正常な一覧のまま残す
+ * - 「全部削除済み／1 週間以上前の完了だけ」で表示するものが 0 件のときは、アプリが 0 件と確かめた空の一覧として書き出す（definitive）
+ */
+export const widgetSnapshotPlan = (tasks: Task[], now: number = Date.now()): { json: string; definitive: boolean } | null => {
+  if (tasks.length === 0) return null;
+  const json = buildWidgetSnapshot(tasks, now);
+  const count = (JSON.parse(json) as { tasks: unknown[] }).tasks.length;
+  return { json, definitive: count === 0 };
+};
+
 export const saveWidgetSnapshot = async (tasks: Task[]): Promise<void> => {
   if (!isWidgetPlatform()) return;
+  const plan = widgetSnapshotPlan(tasks);
+  if (!plan) return;
   try {
-    await Bridge.saveSnapshot({ json: buildWidgetSnapshot(tasks) });
+    await Bridge.saveSnapshot({ json: plan.json, definitive: plan.definitive });
   } catch {
     /* ウィジェットが使えない端末では何もしない */
   }
@@ -157,7 +175,7 @@ export const applyWidgetEdits = (
     }
     const t = list[idx];
     const updatedMs = Date.parse(t.updatedAt || '');
-    if (Number.isFinite(updatedMs) && updatedMs > e.at) {
+    if (Number.isFinite(updatedMs) && updatedMs >= e.at) {
       skipped++;
       continue;
     }
@@ -165,7 +183,13 @@ export const applyWidgetEdits = (
     let copy: Task | null = null;
     if (e.status && (STATUSES as string[]).includes(e.status) && e.status !== t.status) {
       const ns = e.status as TaskStatus;
-      if (makeCopy) copy = makeCopy(t, ns, list);
+      if (makeCopy) {
+        try {
+          copy = makeCopy(t, ns, list);
+        } catch {
+          copy = null; // 翌日コピーを作れなくても、変更そのものは反映する（ここで止まって変更が残り続けないように）
+        }
+      }
       next.status = ns;
       const done = ns === 'completed';
       next.completed = done;

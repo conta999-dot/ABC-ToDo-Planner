@@ -32,7 +32,7 @@ public class WidgetListService extends RemoteViewsService {
         private final int widgetId;
         private final String kind;
         private final String section;
-        private List<WidgetLogic.WTask> rows = new ArrayList<>();
+        private volatile List<WidgetLogic.WTask> rows = new ArrayList<>();
         private boolean compact;
         private boolean showDate;
         private int tc;
@@ -45,32 +45,51 @@ public class WidgetListService extends RemoteViewsService {
             this.section = section;
         }
 
+        private volatile boolean loaded = false;
+
         @Override public void onCreate() {}
+
+        /** 一覧を読み込む。失敗しても、前に読めた行は消さない */
+        private synchronized void load() {
+            try {
+                WidgetStore s = new WidgetStore(ctx);
+                List<WidgetLogic.WTask> all = s.loadTasks(true);
+                String today = WidgetLogic.today();
+                String sel = "daily".equals(kind) ? s.selectedDate(widgetId) : today;
+                List<WidgetLogic.WTask> picked = WidgetLogic.select(all, kind, section, sel, today, s.showCompleted(widgetId, kind));
+                int w = s.widthDp(widgetId);
+                boolean matrix = "matrix_all".equals(kind);
+                compact = matrix ? w < 320 : w < 200;
+                showDate = !"daily".equals(kind) && !compact;
+                tc = WidgetRenderer.textColor(s, widgetId);
+                sub = (tc & 0x00FFFFFF) | 0xB3000000;
+                rows = picked;
+                loaded = true;
+            } catch (RuntimeException ignored) {
+            }
+        }
 
         @Override
         public void onDataSetChanged() {
-            WidgetStore s = new WidgetStore(ctx);
-            List<WidgetLogic.WTask> all = s.loadTasks(true);
-            String today = WidgetLogic.today();
-            String sel = "daily".equals(kind) ? s.selectedDate(widgetId) : today;
-            rows = WidgetLogic.select(all, kind, section, sel, today, s.showCompleted(widgetId, kind));
-            int w = s.widthDp(widgetId);
-            boolean matrix = "matrix_all".equals(kind);
-            compact = matrix ? w < 320 : w < 200;
-            showDate = !"daily".equals(kind) && !compact;
-            tc = WidgetRenderer.textColor(s, widgetId);
-            sub = (tc & 0x00FFFFFF) | 0xB3000000;
+            load();
         }
 
-        @Override public void onDestroy() { rows.clear(); }
+        // 描き直された後に onDestroy が先に来ても行を失わないよう、ここでは消さない
+        @Override public void onDestroy() {}
 
-        @Override public int getCount() { return rows.size(); }
+        @Override
+        public int getCount() {
+            if (!loaded) load();
+            return rows.size();
+        }
 
         @Override
         public RemoteViews getViewAt(int position) {
             RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_row);
-            if (position < 0 || position >= rows.size()) return v;
-            WidgetLogic.WTask t = rows.get(position);
+            if (!loaded) load();
+            List<WidgetLogic.WTask> cur = rows;
+            if (position < 0 || position >= cur.size()) return v;
+            WidgetLogic.WTask t = cur.get(position);
             boolean done = "completed".equals(t.status);
 
             // 達成状況の記号ボックス（アプリと同じ記号）
@@ -129,7 +148,7 @@ public class WidgetListService extends RemoteViewsService {
 
         @Override public RemoteViews getLoadingView() { return null; }
         @Override public int getViewTypeCount() { return 1; }
-        @Override public long getItemId(int position) { return position < rows.size() ? rows.get(position).id.hashCode() : position; }
+        @Override public long getItemId(int position) { List<WidgetLogic.WTask> cur = rows; return position >= 0 && position < cur.size() ? cur.get(position).id.hashCode() : position; }
         @Override public boolean hasStableIds() { return true; }
 
         static int statusBg(String s) {

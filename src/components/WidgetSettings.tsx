@@ -72,7 +72,7 @@ export function WidgetSettings() {
             ? '診断中…'
             : diag === null
               ? '診断：このアプリの版にはウィジェット機能が入っていません（古い版が入っています）。最新版の APK を上書きインストールしてください。'
-              : `診断：アプリ ${diag.versionName}（versionCode ${diag.versionCode}）／ウィジェット登録 ${diag.registeredProviders < 0 ? '確認不可' : `${diag.registeredProviders} 種類`}（正常は ${diag.totalReceivers}）／有効 ${diag.enabledReceivers}／追加ボタン ${diag.pinSupported ? '使えます' : 'このホームアプリでは使えません（長押しで追加）'}`}
+              : `診断：アプリ ${diag.versionName}（versionCode ${diag.versionCode}）／ウィジェット登録 ${diag.registeredProviders < 0 ? '確認不可' : `${diag.registeredProviders} 種類`}（正常は ${diag.totalReceivers}）／有効 ${diag.enabledReceivers}／追加ボタン ${diag.pinSupported ? '使えます' : 'このホームアプリでは使えません（長押しで追加）'}${diag.snapshotCount === undefined ? '' : `／ウィジェット用の一覧 ${diag.snapshotCount} 件・反映待ちの変更 ${diag.pendingEdits ?? 0} 件／いま出る件数 ${diag.visible ?? ''}`}`}
         </div>
         {msg && <div className="text-[0.8125rem] font-bold text-emerald-700 dark:text-emerald-400" id="widget-pin-msg">{msg}</div>}
         <ul className="text-[0.75rem] font-semibold text-zinc-500 dark:text-zinc-400 list-disc ml-5 space-y-0.5">

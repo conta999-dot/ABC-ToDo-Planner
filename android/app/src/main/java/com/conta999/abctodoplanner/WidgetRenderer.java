@@ -60,7 +60,21 @@ final class WidgetRenderer {
     }
 
     static void update(Context ctx, AppWidgetManager mgr, int id) {
-        String kind = kindOf(ctx, id);
+        update(ctx, mgr, id, kindOf(ctx, id));
+    }
+
+    static String kindOfProvider(Class<?> p) {
+        String cn = p.getSimpleName();
+        if (cn.equals("DailyWidgetProvider")) return "daily";
+        if (cn.equals("MatrixWidgetProvider")) return "matrix_all";
+        if (cn.equals("Quadrant1WidgetProvider")) return "q1";
+        if (cn.equals("Quadrant2WidgetProvider")) return "q2";
+        if (cn.equals("Quadrant3WidgetProvider")) return "q3";
+        if (cn.equals("Quadrant4WidgetProvider")) return "q4";
+        return "list";
+    }
+
+    static void update(Context ctx, AppWidgetManager mgr, int id, String kind) {
         WidgetStore s = new WidgetStore(ctx);
         boolean matrix = "matrix_all".equals(kind);
         RemoteViews rv = new RemoteViews(ctx.getPackageName(), matrix ? R.layout.widget_matrix : R.layout.widget_single);
@@ -103,6 +117,7 @@ final class WidgetRenderer {
                 rv.setTextColor(titles[i], colors[i]);
                 bindList(ctx, rv, id, kind, qs[i], lists[i], empties[i], tc, sub);
                 rv.setTextColor(empties[i], sub);
+                rv.setTextViewText(empties[i], emptyText(s, "なし"));
             }
         } else {
             String selected = s.selectedDate(id);
@@ -135,8 +150,14 @@ final class WidgetRenderer {
             }
             bindList(ctx, rv, id, kind, section, R.id.w_list, R.id.w_empty, tc, sub);
             rv.setTextColor(R.id.w_empty, sub);
+            rv.setTextViewText(R.id.w_empty, emptyText(s, daily ? "タスクはありません" : "なし"));
         }
         mgr.updateAppWidget(id, rv);
+    }
+
+    /** 一覧そのものがまだ 0 件のときは、領域が空なだけではないと分かる文言にする */
+    private static String emptyText(WidgetStore s, String normal) {
+        return s.snapshotCount() == 0 ? "データなし（アプリを開くと表示）" : normal;
     }
 
     private static void bindList(Context ctx, RemoteViews rv, int id, String kind, String section, int listId, int emptyId, int tc, int sub) {
@@ -144,7 +165,8 @@ final class WidgetRenderer {
         svc.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
         svc.putExtra(WidgetListService.EXTRA_KIND, kind);
         svc.putExtra(WidgetListService.EXTRA_SECTION, section);
-        svc.setData(Uri.parse("abcwidget://list/" + id + "/" + section));
+        // 一覧が変わるたびに番号が変わる = リストの供給元を作り直させる（古いデータを持ったまま残らないように）
+        svc.setData(Uri.parse("abcwidget://list/" + id + "/" + section + "/" + new WidgetStore(ctx).snapshotVersion()));
         rv.setRemoteAdapter(listId, svc);
         rv.setEmptyView(listId, emptyId);
 
@@ -174,29 +196,39 @@ final class WidgetRenderer {
         return PendingIntent.getBroadcast(ctx, id * 10 + 8 + (delta + 1) % 3, i, PendingIntent.FLAG_UPDATE_CURRENT | FLAG_IMMUTABLE);
     }
 
-    /** すべてのウィジェットを更新（データが変わったとき） */
+    private static final int[] LIST_VIEW_IDS = {R.id.w_list, R.id.mq1_list, R.id.mq2_list, R.id.mq3_list, R.id.mq4_list};
+
+    /** すべてのウィジェット（7 種類・何個でも）を、同じ 1 つの一覧から更新する */
     static void refreshAll(Context ctx) {
         AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+        java.util.List<Integer> all = new java.util.ArrayList<>();
         for (Class<?> p : PROVIDERS) {
             int[] ids = mgr.getAppWidgetIds(new ComponentName(ctx, p));
-            if (ids == null || ids.length == 0) continue;
-            for (int id : ids) update(ctx, mgr, id);
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.w_list);
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq1_list);
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq2_list);
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq3_list);
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq4_list);
+            if (ids == null) continue;
+            String kind = kindOfProvider(p); // 種類は登録されたクラスから決める（情報が取れなくても取り違えない）
+            for (int id : ids) {
+                all.add(id);
+                try {
+                    update(ctx, mgr, id, kind);
+                } catch (RuntimeException ignored) {
+                    // 1 つのウィジェットで失敗しても、ほかのウィジェットの更新は続ける
+                }
+            }
         }
+        if (all.isEmpty()) return;
+        int[] arr = new int[all.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = all.get(i);
+        for (int viewId : LIST_VIEW_IDS) mgr.notifyAppWidgetViewDataChanged(arr, viewId);
     }
 
     static void refreshOne(Context ctx, int id) {
+        refreshOne(ctx, id, kindOf(ctx, id));
+    }
+
+    static void refreshOne(Context ctx, int id, String kind) {
         AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
-        update(ctx, mgr, id);
-        mgr.notifyAppWidgetViewDataChanged(id, R.id.w_list);
-        mgr.notifyAppWidgetViewDataChanged(id, R.id.mq1_list);
-        mgr.notifyAppWidgetViewDataChanged(id, R.id.mq2_list);
-        mgr.notifyAppWidgetViewDataChanged(id, R.id.mq3_list);
-        mgr.notifyAppWidgetViewDataChanged(id, R.id.mq4_list);
+        update(ctx, mgr, id, kind);
+        for (int viewId : LIST_VIEW_IDS) mgr.notifyAppWidgetViewDataChanged(id, viewId);
     }
 
     static boolean hasAny(Context ctx) {

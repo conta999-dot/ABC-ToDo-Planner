@@ -183,6 +183,15 @@ final class WidgetLogic {
 
     /* ---------- ウィジェットでの変更を重ねる ---------- */
 
+    /**
+     * ウィジェットでの変更が古い（= そのあとにアプリ側でタスクが更新された）か。
+     * 一覧のタスクの更新時刻（アプリが書き出した updatedAt）が、変更した時刻以降なら、アプリ側が新しいので変更は使わない。
+     * （アプリ側で「完了 → 未達成」に戻したのに、古いウィジェットでの変更が上書きして完了のまま表示される不具合の対策）
+     */
+    static boolean isEditStale(Edit e, WTask t) {
+        return t.updatedAt > 0 && t.updatedAt >= e.at;
+    }
+
     static List<WTask> applyEdits(List<WTask> tasks, List<Edit> edits) {
         if (edits == null || edits.isEmpty()) return tasks;
         List<WTask> out = new ArrayList<>(tasks.size());
@@ -190,6 +199,7 @@ final class WidgetLogic {
             WTask c = t;
             for (Edit e : edits) {
                 if (!e.taskId.equals(t.id)) continue;
+                if (isEditStale(e, t)) continue;
                 if (c == t) c = t.copy();
                 if (e.status != null) c.status = e.status;
                 if (e.hasPrio) {
@@ -200,6 +210,46 @@ final class WidgetLogic {
             out.add(c);
         }
         return out;
+    }
+
+    static final long EDIT_MAX_AGE_MS = 7L * 24 * 3600 * 1000;
+
+    /** アプリ側で更新済みのタスクへの変更と、1 週間以上たった変更を取り除く（アプリ側が新しいときはアプリ側を優先） */
+    static List<Edit> pruneEdits(List<Edit> edits, List<WTask> tasks, long now) {
+        List<Edit> out = new ArrayList<>();
+        for (Edit e : edits) {
+            if (e.at > 0 && now - e.at > EDIT_MAX_AGE_MS) continue;
+            boolean stale = false;
+            for (WTask t : tasks) {
+                if (t.id.equals(e.taskId)) {
+                    stale = isEditStale(e, t);
+                    break;
+                }
+            }
+            if (!stale) out.add(e);
+        }
+        return out;
+    }
+
+    /* ---------- 書き出された一覧の受け入れ ---------- */
+
+    /** {"tasks":[...]} の形になっているか */
+    static boolean isValidSnapshot(String json) {
+        if (json == null || json.isEmpty()) return false;
+        try {
+            return new JSONObject(json).optJSONArray("tasks") != null;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 新しい一覧を受け入れるか。タスクが 0 件の一覧は、アプリが「本当に 0 件」と確かめて definitive にしたときだけ受け入れる
+     * （起動直後や同期の途中の空の一覧で、ウィジェットの表示が突然 0 になるのを防ぐ。それまでは最後の正常な一覧を残す）。
+     */
+    static boolean shouldAcceptSnapshot(int oldCount, int newCount, boolean definitive) {
+        if (newCount > 0) return true;
+        return definitive || oldCount == 0;
     }
 
     /* ---------- 日付 ---------- */

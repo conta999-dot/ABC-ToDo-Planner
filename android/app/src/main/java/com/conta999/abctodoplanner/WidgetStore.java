@@ -30,12 +30,61 @@ final class WidgetStore {
 
     /* ---------- タスク ---------- */
 
-    void saveSnapshot(String json) {
-        sp.edit().putString(K_SNAPSHOT, json == null ? "" : json).apply();
+    private static final String K_GOOD = "snapshot_good";
+    private static final String K_SNAP_AT = "snapshot_at";
+    private static final String K_SNAP_VER = "snapshot_ver";
+
+    // 7 種類・何個のウィジェットでも同じ 1 つの一覧を読む（4 つの領域は 4 つのリストが同時に読むので、毎回 JSON を読み直さない）
+    private static String cachedRaw = null;
+    private static List<WidgetLogic.WTask> cachedTasks = new ArrayList<>();
+
+    private synchronized List<WidgetLogic.WTask> snapshotTasks() {
+        String raw = sp.getString(K_SNAPSHOT, "");
+        if (cachedRaw == null || !cachedRaw.equals(raw)) {
+            cachedTasks = WidgetLogic.parseTasks(raw);
+            cachedRaw = raw;
+        }
+        return cachedTasks;
     }
 
+    /**
+     * アプリが書き出した一覧を保存する。保存したら true。
+     * タスク 0 件の一覧は、アプリが「本当に 0 件」と確かめた（definitive）ときだけ受け入れ、それ以外は最後の正常な一覧を残す。
+     * 壊れた JSON も受け入れない。
+     */
+    synchronized boolean saveSnapshot(String json, boolean definitive) {
+        if (!WidgetLogic.isValidSnapshot(json)) return false;
+        List<WidgetLogic.WTask> incoming = WidgetLogic.parseTasks(json);
+        int oldCount = snapshotTasks().size();
+        if (!WidgetLogic.shouldAcceptSnapshot(oldCount, incoming.size(), definitive)) return false;
+        String old = sp.getString(K_SNAPSHOT, "");
+        SharedPreferences.Editor ed = sp.edit().putString(K_SNAPSHOT, json).putLong(K_SNAP_AT, System.currentTimeMillis());
+        if (!incoming.isEmpty()) ed.putString(K_GOOD, json);
+        if (!json.equals(old)) ed.putLong(K_SNAP_VER, sp.getLong(K_SNAP_VER, 0) + 1);
+        // アプリ側で更新済みのタスクへの古いウィジェットでの変更は捨てる（アプリ側を優先）
+        List<WidgetLogic.Edit> edits = WidgetLogic.parseEdits(sp.getString(K_EDITS, ""));
+        List<WidgetLogic.Edit> kept = WidgetLogic.pruneEdits(edits, incoming, System.currentTimeMillis());
+        if (kept.size() != edits.size()) ed.putString(K_EDITS, WidgetLogic.editsToJson(kept));
+        ed.commit();
+        return true;
+    }
+
+    /** 一覧が変わるたびに増える番号（ウィジェットのリストを作り直させるため） */
+    long snapshotVersion() { return sp.getLong(K_SNAP_VER, 0); }
+
+    long snapshotAt() { return sp.getLong(K_SNAP_AT, 0); }
+
+    int snapshotCount() { return snapshotTasks().size(); }
+
+    /** 一覧（withEdits = ウィジェットでの未反映の変更を重ねる。アプリ側が新しいタスクには重ねない） */
     List<WidgetLogic.WTask> loadTasks(boolean withEdits) {
-        List<WidgetLogic.WTask> tasks = WidgetLogic.parseTasks(sp.getString(K_SNAPSHOT, ""));
+        List<WidgetLogic.WTask> tasks = snapshotTasks();
+        if (tasks.isEmpty()) {
+            // 壊れて読めなかったときだけ、最後の正常な一覧に戻す
+            String good = sp.getString(K_GOOD, "");
+            String raw = sp.getString(K_SNAPSHOT, "");
+            if (!good.isEmpty() && !WidgetLogic.isValidSnapshot(raw)) tasks = WidgetLogic.parseTasks(good);
+        }
         return withEdits ? WidgetLogic.applyEdits(tasks, loadEdits()) : tasks;
     }
 

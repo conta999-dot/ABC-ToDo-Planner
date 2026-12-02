@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Task } from '../types';
-import { applyWidgetEdits, buildWidgetSnapshot } from './widgetBridge';
+import { applyWidgetEdits, buildWidgetSnapshot, widgetSnapshotPlan } from './widgetBridge';
 
 const NOW = Date.parse('2026-12-01T09:00:00.000Z');
 const mk = (o: Partial<Task>): Task => ({
@@ -73,4 +73,42 @@ test('snapshot: completedDate is used when completedAt is missing', () => {
   ];
   const s = JSON.parse(buildWidgetSnapshot(tasks, NOW));
   assert.deepEqual(s.tasks.map((t: { id: string }) => t.id), ['new']);
+});
+
+test('snapshot plan: never writes an empty snapshot for zero app tasks (keeps last good data)', () => {
+  assert.equal(widgetSnapshotPlan([], NOW), null);
+});
+
+test('snapshot plan: all deleted / old completed → definitive empty snapshot; otherwise normal', () => {
+  const p = widgetSnapshotPlan([mk({ id: 'x', status: 'deleted' })], NOW);
+  assert.ok(p);
+  assert.equal(p!.definitive, true);
+  assert.equal(JSON.parse(p!.json).tasks.length, 0);
+  const q = widgetSnapshotPlan([mk({ id: 'a' })], NOW);
+  assert.equal(q!.definitive, false);
+  assert.equal(JSON.parse(q!.json).tasks.length, 1);
+});
+
+test('apply: an edit made before the app updated the task is not applied (app wins, incl. revert to pending)', () => {
+  // アプリ側で「完了 → 未達成」に戻した（updatedAt が新しい）。古いウィジェットでの「完了」は使わない
+  const appReverted = mk({ id: 't1', status: 'pending', updatedAt: new Date(NOW).toISOString() });
+  const r = applyWidgetEdits([appReverted], [{ taskId: 't1', status: 'completed', at: NOW - 60000 }], new Date(NOW + 1000).toISOString(), '2026-12-01');
+  assert.equal(r.appliedCount, 0);
+  assert.equal(r.skippedCount, 1);
+  assert.equal(r.tasks[0].status, 'pending');
+  // 同時刻のときもアプリ側を優先
+  const same = applyWidgetEdits([appReverted], [{ taskId: 't1', status: 'completed', at: NOW }], new Date(NOW + 1000).toISOString(), '2026-12-01');
+  assert.equal(same.appliedCount, 0);
+  // ウィジェットでの変更のほうが新しければ反映
+  const newer = applyWidgetEdits([appReverted], [{ taskId: 't1', status: 'completed', at: NOW + 5000 }], new Date(NOW + 6000).toISOString(), '2026-12-01');
+  assert.equal(newer.appliedCount, 1);
+  assert.equal(newer.tasks[0].status, 'completed');
+});
+
+test('apply: a failing next-day-copy maker does not stop the edit from being applied', () => {
+  const r = applyWidgetEdits([mk({})], [{ taskId: 't1', status: 'postponed', at: NOW }], new Date(NOW + 1000).toISOString(), '2026-12-01', () => {
+    throw new Error('boom');
+  });
+  assert.equal(r.appliedCount, 1);
+  assert.equal(r.tasks[0].status, 'postponed');
 });

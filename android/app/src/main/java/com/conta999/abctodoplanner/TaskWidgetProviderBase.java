@@ -10,12 +10,8 @@ import android.os.Bundle;
 public abstract class TaskWidgetProviderBase extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager mgr, int[] ids) {
-        for (int id : ids) WidgetRenderer.update(context, mgr, id);
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.w_list);
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq1_list);
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq2_list);
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq3_list);
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.mq4_list);
+        // 7 種類すべて・全部のウィジェットを同じ一覧で更新する（どれか 1 つだけ古いまま残らないように）
+        WidgetRenderer.refreshAll(context);
     }
 
     @Override
@@ -25,7 +21,7 @@ public abstract class TaskWidgetProviderBase extends AppWidgetProvider {
             int delta = intent.getIntExtra(WidgetRenderer.EXTRA_DELTA, 0);
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 new WidgetStore(context).shiftDate(id, delta);
-                WidgetRenderer.refreshOne(context, id);
+                WidgetRenderer.refreshOne(context, id, WidgetRenderer.kindOfProvider(getClass()));
             }
             return;
         }
@@ -38,7 +34,7 @@ public abstract class TaskWidgetProviderBase extends AppWidgetProvider {
         int w = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);
         int h = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180);
         new WidgetStore(context).saveSize(id, w, h);
-        WidgetRenderer.refreshOne(context, id);
+        WidgetRenderer.refreshOne(context, id, WidgetRenderer.kindOfProvider(getClass()));
         super.onAppWidgetOptionsChanged(context, mgr, id, newOptions);
     }
 

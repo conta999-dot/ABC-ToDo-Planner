@@ -148,4 +148,78 @@ public class WidgetLogicTest {
         assertTrue(WidgetLogic.preferLightText(0x000000));
         assertFalse(WidgetLogic.preferLightText(0xFFFFFF));
     }
+
+    private static WidgetLogic.Edit edit(String id, String status, long at) {
+        WidgetLogic.Edit e = new WidgetLogic.Edit();
+        e.taskId = id;
+        e.status = status;
+        e.at = at;
+        return e;
+    }
+
+    private static List<WidgetLogic.WTask> one(String status, long updatedAt) {
+        List<WidgetLogic.WTask> l = new ArrayList<>();
+        WidgetLogic.WTask t = new WidgetLogic.WTask();
+        t.id = "a";
+        t.status = status;
+        t.letter = "A";
+        t.number = 1;
+        t.updatedAt = updatedAt;
+        l.add(t);
+        return l;
+    }
+
+    @Test
+    public void staleWidgetEditDoesNotOverrideNewerAppState() {
+        // アプリ側で 完了 → 未達成 に戻した（updatedAt = 2000）。古い（at = 1000）ウィジェットでの「完了」は重ねない
+        List<WidgetLogic.Edit> edits = new ArrayList<>();
+        edits.add(edit("a", "completed", 1000));
+        assertEquals("pending", WidgetLogic.applyEdits(one("pending", 2000), edits).get(0).status);
+        // 同時刻もアプリ側を優先
+        assertEquals("pending", WidgetLogic.applyEdits(one("pending", 1000), edits).get(0).status);
+        // ウィジェットでの変更のほうが新しければ重ねる
+        assertEquals("completed", WidgetLogic.applyEdits(one("pending", 500), edits).get(0).status);
+        // 更新時刻が不明（0）のタスクは重ねる
+        assertEquals("completed", WidgetLogic.applyEdits(one("pending", 0), edits).get(0).status);
+    }
+
+    @Test
+    public void pruneDropsStaleAndOldEdits() {
+        long now = 10L * 24 * 3600 * 1000;
+        List<WidgetLogic.Edit> edits = new ArrayList<>();
+        edits.add(edit("a", "completed", now - 1000));      // タスクはもっと新しい → 捨てる
+        edits.add(edit("zz", "completed", now - 1000));     // 一覧にないタスク → 残す
+        edits.add(edit("old", "completed", now - 8L * 24 * 3600 * 1000)); // 8 日前 → 捨てる
+        List<WidgetLogic.Edit> kept = WidgetLogic.pruneEdits(edits, one("pending", now), now);
+        assertEquals(1, kept.size());
+        assertEquals("zz", kept.get(0).taskId);
+    }
+
+    @Test
+    public void emptySnapshotIsOnlyAcceptedWhenDefinitive() {
+        assertTrue(WidgetLogic.shouldAcceptSnapshot(5, 3, false));
+        assertFalse(WidgetLogic.shouldAcceptSnapshot(5, 0, false));
+        assertTrue(WidgetLogic.shouldAcceptSnapshot(5, 0, true));
+        assertTrue(WidgetLogic.shouldAcceptSnapshot(0, 0, false));
+        assertFalse(WidgetLogic.isValidSnapshot("not json"));
+        assertFalse(WidgetLogic.isValidSnapshot("{}"));
+        assertFalse(WidgetLogic.isValidSnapshot(""));
+        assertTrue(WidgetLogic.isValidSnapshot("{\"v\":1,\"tasks\":[]}"));
+    }
+
+    @Test
+    public void allWidgetKindsSeeTheSameTasks() {
+        // 一覧と 4 つの領域（まとめ・第Ⅰ〜Ⅳ）が、同じ一覧・同じ規則で数える。領域の合計 = 一覧の件数
+        List<WidgetLogic.WTask> all = sample();
+        String d = "2026-12-01";
+        int list = WidgetLogic.select(all, "list", "all", d, d, false).size();
+        int sum = 0;
+        for (String q : new String[]{"I", "II", "III", "IV"}) {
+            int m = WidgetLogic.select(all, "matrix_all", q, d, d, false).size();
+            assertEquals(m, WidgetLogic.select(all, "q" + (q.equals("I") ? 1 : q.equals("II") ? 2 : q.equals("III") ? 3 : 4), q, d, d, false).size());
+            sum += m;
+        }
+        assertEquals(list, sum);
+        assertTrue(list > 0);
+    }
 }
